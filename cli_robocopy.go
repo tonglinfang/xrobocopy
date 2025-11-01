@@ -118,29 +118,29 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 	}
 
 	switch switchName {
-	// Multi-threading - when specified, disables adaptive mode
+	// Multi-threading
 	case "MT":
 		if switchValue == "" {
-			config.Workers = 8 // Default
+			// /MT without value = fixed 8 workers
+			config.Workers = 8
+			config.AdaptiveMode = false
 		} else {
 			n, err := strconv.Atoi(switchValue)
 			if err != nil {
 				return fmt.Errorf("invalid /MT value: %s", switchValue)
 			}
-			if n < 1 || n > 128 {
-				return fmt.Errorf("/MT value must be between 1 and 128")
+			if n < 0 || n > 128 {
+				return fmt.Errorf("/MT value must be between 0 and 128")
 			}
-			config.Workers = n
-		}
-		// Explicitly setting /MT disables adaptive mode (uses fixed workers)
-		config.AdaptiveMode = false
-
-	// Adaptive mode - force enable even if /MT was specified
-	case "ADAPTIVE", "AUTO":
-		config.AdaptiveMode = true
-		// If workers not set, use NumCPU as starting point
-		if config.Workers == 0 {
-			config.Workers = runtime.NumCPU()
+			if n == 0 {
+				// /MT:0 = adaptive mode
+				config.Workers = runtime.NumCPU()
+				config.AdaptiveMode = true
+			} else {
+				// /MT:n = fixed n workers
+				config.Workers = n
+				config.AdaptiveMode = false
+			}
 		}
 
 	// Restartable mode
@@ -344,14 +344,12 @@ func PrintRobocopyUsage() {
        /B :: copy files in Backup mode.
       /ZB :: use restartable mode; if access denied use Backup mode.
 
-  /MT[:n] :: Do multi-threaded copies with n threads (default 8).
-             n must be at least 1 and not greater than 128.
-             NOTE: Specifying /MT disables adaptive mode and uses fixed workers.
+  /MT[:n] :: Do multi-threaded copies with n threads.
+                 /MT      = 8 fixed workers (disables adaptive mode)
+                 /MT:n    = n fixed workers, 1-128 (disables adaptive mode)
+                 /MT:0    = adaptive mode (auto-adjust based on performance)
 
- /ADAPTIVE :: Force enable adaptive mode - automatically adjust workers based on
-             network conditions and disk I/O performance.
-             NOTE: Adaptive mode is ENABLED BY DEFAULT when /MT is not specified.
-       /AUTO :: Same as /ADAPTIVE.
+             NOTE: Adaptive mode is ENABLED BY DEFAULT when /MT is not used.
 
 ::
 :: File Selection Options :
@@ -410,10 +408,13 @@ func PrintRobocopyUsage() {
 :: Common Usage Examples :
 ::
 
-    Copy a directory tree:
+    Copy a directory tree (adaptive mode by default):
         xrobocopy C:\src D:\backup /E
 
-    Copy with multi-threading:
+    Copy with adaptive mode (explicit):
+        xrobocopy C:\src D:\backup /MT:0
+
+    Copy with fixed workers:
         xrobocopy C:\src D:\backup /MT:16
 
     Copy in restartable mode with retries:
