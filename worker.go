@@ -22,6 +22,9 @@ type WorkerPool struct {
 
 	// Bandwidth limiter
 	bandwidthLimiter *BandwidthLimiter
+
+	// Buffer pool for efficient memory reuse
+	bufferPool *sync.Pool
 }
 
 const progressBufferSize int64 = 512 * 1024 // 512KB per progress update
@@ -34,6 +37,14 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 		reporter:    reporter,
 		netMonitor:  netMonitor,
 		logger:      logger,
+	}
+
+	// Initialize buffer pool for efficient memory reuse
+	wp.bufferPool = &sync.Pool{
+		New: func() interface{} {
+			buffer := make([]byte, progressBufferSize)
+			return &buffer
+		},
 	}
 
 	// Initialize bandwidth limiter if needed
@@ -222,11 +233,15 @@ func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) err
 		return nil
 	}
 
+	// Get buffer from pool
+	bufferPtr := wp.bufferPool.Get().(*[]byte)
+	defer wp.bufferPool.Put(bufferPtr)
+	buffer := *bufferPtr
+
 	bufferSize := chunk.Size
 	if bufferSize > progressBufferSize {
 		bufferSize = progressBufferSize
 	}
-	buffer := make([]byte, int(bufferSize))
 	bytesRemaining := chunk.Size
 	offset := chunk.Offset
 	var reportedBytes int64
