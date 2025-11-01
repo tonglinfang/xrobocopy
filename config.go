@@ -61,8 +61,9 @@ type Config struct {
 	Dest   string
 
 	// Performance parameters
-	Workers   int
-	ChunkSize int64
+	Workers      int
+	ChunkSize    int64
+	AdaptiveMode bool // Enable adaptive worker scaling based on system performance
 
 	// Resume parameters
 	ResumeDB    string
@@ -93,8 +94,9 @@ type Config struct {
 // DefaultConfig returns a configuration with default values
 func DefaultConfig() *Config {
 	return &Config{
-		Workers:         runtime.NumCPU(),
+		Workers:         0, // 0 means auto-detect and enable adaptive mode
 		ChunkSize:       8 * 1024 * 1024, // 8 MB
+		AdaptiveMode:    true, // Enable by default, disabled when /MT is specified
 		ResumeDB:        ".xrobocopy/state.db",
 		Retry:           3,
 		RetryInterval:   2 * time.Second,
@@ -122,8 +124,14 @@ func (c *Config) Validate() error {
 	}
 
 	// Check workers count
-	if c.Workers <= 0 {
-		return fmt.Errorf("workers must be positive, got: %d", c.Workers)
+	// Workers = 0 means adaptive mode, will be set to NumCPU() initially
+	if c.Workers < 0 {
+		return fmt.Errorf("workers must be non-negative, got: %d", c.Workers)
+	}
+	if c.Workers == 0 {
+		// Adaptive mode - set initial workers to NumCPU
+		c.Workers = runtime.NumCPU()
+		c.AdaptiveMode = true
 	}
 
 	// Check chunk size

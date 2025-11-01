@@ -18,6 +18,8 @@ type WorkerPool struct {
 	resumeStore *ResumeStore
 	reporter    *Reporter
 	netMonitor  *NetworkMonitor
+	diskMonitor *DiskIOMonitor
+	scaler      *AdaptiveScaler
 	logger      *Logger
 
 	// Bandwidth limiter
@@ -25,18 +27,28 @@ type WorkerPool struct {
 
 	// Buffer pool for efficient memory reuse
 	bufferPool *sync.Pool
+
+	// Dynamic worker management
+	workerCount     int
+	workerCountLock sync.RWMutex
+	workerStopChans []chan struct{}
+	workersWg       sync.WaitGroup
 }
 
 const progressBufferSize int64 = 512 * 1024 // 512KB per progress update
 
 // NewWorkerPool creates a new worker pool
-func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter, netMonitor *NetworkMonitor, logger *Logger) *WorkerPool {
+func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter, netMonitor *NetworkMonitor, diskMonitor *DiskIOMonitor, scaler *AdaptiveScaler, logger *Logger) *WorkerPool {
 	wp := &WorkerPool{
-		config:      config,
-		resumeStore: resumeStore,
-		reporter:    reporter,
-		netMonitor:  netMonitor,
-		logger:      logger,
+		config:          config,
+		resumeStore:     resumeStore,
+		reporter:        reporter,
+		netMonitor:      netMonitor,
+		diskMonitor:     diskMonitor,
+		scaler:          scaler,
+		logger:          logger,
+		workerCount:     config.Workers,
+		workerStopChans: make([]chan struct{}, 0),
 	}
 
 	// Initialize buffer pool for efficient memory reuse
@@ -63,31 +75,46 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 		return nil
 	}
 
-	wp.logger.Info("Starting copy with %d workers", wp.config.Workers)
+	if wp.config.AdaptiveMode {
+		wp.logger.Info("Starting copy with adaptive mode (initial: %d workers)", wp.config.Workers)
+	} else {
+		wp.logger.Info("Starting copy with %d fixed workers", wp.config.Workers)
+	}
+
 	wp.reporter.Start(tasks)
 
-	// Create task channel
-	taskChan := make(chan *FileTask, len(tasks))
-	for _, task := range tasks {
-		taskChan <- task
-	}
-	close(taskChan)
+	// Create task channel (buffered to avoid blocking)
+	taskChan := make(chan *FileTask, 100)
 
 	// Create error channel
-	errChan := make(chan error, wp.config.Workers)
+	errChan := make(chan error, 100)
 
-	// Start workers
-	var wg sync.WaitGroup
+	// Start task feeder goroutine
+	go func() {
+		for _, task := range tasks {
+			taskChan <- task
+		}
+		close(taskChan)
+	}()
+
+	// Start initial workers
 	for i := 0; i < wp.config.Workers; i++ {
-		wg.Add(1)
-		go func(workerID int) {
-			defer wg.Done()
-			wp.worker(workerID, taskChan, errChan)
-		}(i)
+		wp.startWorker(i, taskChan, errChan)
+	}
+
+	// If adaptive mode is enabled, start the scaling monitor
+	scalingDone := make(chan struct{})
+	if wp.config.AdaptiveMode && wp.scaler != nil {
+		go wp.monitorAndScale(taskChan, errChan, scalingDone)
 	}
 
 	// Wait for all workers to complete
-	wg.Wait()
+	wp.workersWg.Wait()
+
+	if wp.config.AdaptiveMode {
+		close(scalingDone)
+	}
+
 	close(errChan)
 
 	// Collect errors
@@ -107,25 +134,114 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 	return nil
 }
 
-// worker processes file tasks
-func (wp *WorkerPool) worker(workerID int, taskChan <-chan *FileTask, errChan chan<- error) {
-	wp.logger.Debug("Worker %d started", workerID)
+// startWorker starts a new worker
+func (wp *WorkerPool) startWorker(workerID int, taskChan <-chan *FileTask, errChan chan<- error) {
+	stopCh := make(chan struct{})
 
-	for task := range taskChan {
-		wp.logger.Debug("Worker %d processing: %s", workerID, task.RelativePath)
-		wp.reporter.FileStart(task, workerID)
+	wp.workerCountLock.Lock()
+	wp.workerStopChans = append(wp.workerStopChans, stopCh)
+	wp.workerCountLock.Unlock()
 
-		if err := wp.copyFile(task); err != nil {
-			wp.logger.Error("Worker %d failed to copy %s: %v", workerID, task.RelativePath, err)
-			wp.reporter.FileFailed(task, err)
-			errChan <- err
-		} else {
-			wp.logger.Debug("Worker %d completed: %s", workerID, task.RelativePath)
-			wp.reporter.FileComplete(task)
+	wp.workersWg.Add(1)
+	go func() {
+		defer wp.workersWg.Done()
+		wp.worker(workerID, taskChan, errChan, stopCh)
+	}()
+}
+
+// monitorAndScale monitors system performance and adjusts worker count
+func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- error, done <-chan struct{}) {
+	ticker := time.NewTicker(10 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			targetWorkers := wp.scaler.GetTargetWorkers()
+
+			wp.workerCountLock.Lock()
+			currentWorkers := wp.workerCount
+			wp.workerCountLock.Unlock()
+
+			if targetWorkers > currentWorkers {
+				// Scale up - add new workers
+				toAdd := targetWorkers - currentWorkers
+				wp.logger.Info("Scaling up: adding %d workers (%d -> %d)", toAdd, currentWorkers, targetWorkers)
+
+				for i := 0; i < toAdd; i++ {
+					newWorkerID := currentWorkers + i
+					wp.startWorker(newWorkerID, taskChan, errChan)
+				}
+
+				wp.workerCountLock.Lock()
+				wp.workerCount = targetWorkers
+				wp.workerCountLock.Unlock()
+
+				wp.scaler.SetCurrentWorkers(targetWorkers)
+
+			} else if targetWorkers < currentWorkers {
+				// Scale down - signal workers to stop (they will stop after finishing current task)
+				toRemove := currentWorkers - targetWorkers
+				wp.logger.Info("Scaling down: removing %d workers (%d -> %d)", toRemove, currentWorkers, targetWorkers)
+
+				wp.workerCountLock.Lock()
+				for i := 0; i < toRemove && i < len(wp.workerStopChans); i++ {
+					select {
+					case <-wp.workerStopChans[i]:
+						// Already closed
+					default:
+						close(wp.workerStopChans[i])
+					}
+				}
+				// Remove closed channels
+				if toRemove < len(wp.workerStopChans) {
+					wp.workerStopChans = wp.workerStopChans[toRemove:]
+				} else {
+					wp.workerStopChans = make([]chan struct{}, 0)
+				}
+				wp.workerCount = targetWorkers
+				wp.workerCountLock.Unlock()
+
+				wp.scaler.SetCurrentWorkers(targetWorkers)
+			}
+
+		case <-done:
+			return
 		}
 	}
+}
 
-	wp.logger.Debug("Worker %d finished", workerID)
+// worker processes file tasks
+func (wp *WorkerPool) worker(workerID int, taskChan <-chan *FileTask, errChan chan<- error, stopCh <-chan struct{}) {
+	wp.logger.Debug("Worker %d started", workerID)
+
+	for {
+		select {
+		case task, ok := <-taskChan:
+			if !ok {
+				// Task channel closed, exit
+				wp.logger.Debug("Worker %d finished (no more tasks)", workerID)
+				return
+			}
+
+			wp.logger.Debug("Worker %d processing: %s", workerID, task.RelativePath)
+			wp.reporter.FileStart(task, workerID)
+
+			if err := wp.copyFile(task); err != nil {
+				wp.logger.Error("Worker %d failed to copy %s: %v", workerID, task.RelativePath, err)
+				wp.reporter.FileFailed(task, err)
+				errChan <- err
+			} else {
+				wp.logger.Debug("Worker %d completed: %s", workerID, task.RelativePath)
+				wp.reporter.FileComplete(task)
+			}
+
+		case <-stopCh:
+			// Graceful shutdown requested
+			wp.logger.Debug("Worker %d stopping (scale down)", workerID)
+			return
+		}
+	}
 }
 
 // copyFile copies a single file with chunking and retry logic
@@ -259,7 +375,22 @@ func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) err
 		}
 
 		buf := buffer[:int(currentSize)]
+
+		// Track disk I/O if monitor is available
+		if wp.diskMonitor != nil {
+			wp.diskMonitor.OperationStart()
+		}
+
+		// Read operation with timing
+		readStart := time.Now()
 		n, err := srcFile.ReadAt(buf, offset)
+		readDuration := time.Since(readStart)
+
+		if wp.diskMonitor != nil {
+			wp.diskMonitor.RecordRead(int64(n), readDuration)
+			wp.diskMonitor.OperationEnd()
+		}
+
 		if err != nil && err != io.EOF {
 			return fmt.Errorf("failed to read chunk: %w", err)
 		}
@@ -271,7 +402,20 @@ func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) err
 			wp.bandwidthLimiter.Wait(int64(n))
 		}
 
+		// Write operation with timing
+		if wp.diskMonitor != nil {
+			wp.diskMonitor.OperationStart()
+		}
+
+		writeStart := time.Now()
 		written, err := destFile.WriteAt(buf[:n], offset)
+		writeDuration := time.Since(writeStart)
+
+		if wp.diskMonitor != nil {
+			wp.diskMonitor.RecordWrite(int64(written), writeDuration)
+			wp.diskMonitor.OperationEnd()
+		}
+
 		if err != nil {
 			return fmt.Errorf("failed to write chunk: %w", err)
 		}

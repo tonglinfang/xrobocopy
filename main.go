@@ -50,6 +50,19 @@ func main() {
 	netMonitor.Start()
 	defer netMonitor.Stop()
 
+	// Initialize disk I/O monitor
+	diskMonitor := NewDiskIOMonitor(logger)
+	diskMonitor.Start()
+	defer diskMonitor.Stop()
+
+	// Initialize adaptive scaler if adaptive mode is enabled
+	var scaler *AdaptiveScaler
+	if config.AdaptiveMode {
+		scaler = NewAdaptiveScaler(config, netMonitor, diskMonitor, logger)
+		scaler.Start()
+		defer scaler.Stop()
+	}
+
 	// Initialize planner
 	planner := NewPlanner(config, resumeStore, logger)
 
@@ -67,7 +80,7 @@ func main() {
 	}
 
 	// Initialize worker pool
-	workerPool := NewWorkerPool(config, resumeStore, reporter, netMonitor, logger)
+	workerPool := NewWorkerPool(config, resumeStore, reporter, netMonitor, diskMonitor, scaler, logger)
 
 	// Execute file copy operations
 	if err := workerPool.Execute(tasks); err != nil {
