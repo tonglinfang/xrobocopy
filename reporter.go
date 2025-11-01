@@ -37,6 +37,10 @@ type Reporter struct {
 	// Progress update control
 	stopProgress chan bool
 
+	// Worker count tracking (for adaptive mode)
+	currentWorkers  int
+	isAdaptiveMode  bool
+
 	mu sync.Mutex
 }
 
@@ -74,6 +78,8 @@ func (r *Reporter) Start(tasks []*FileTask) {
 	r.processedSize = r.calculateInitialProcessedSize(tasks)
 	r.totalChunks = GetTotalChunks(tasks)
 	r.startTime = time.Now()
+	r.currentWorkers = r.config.Workers
+	r.isAdaptiveMode = r.config.AdaptiveMode
 	r.mu.Unlock()
 
 	// Show initial info before starting progress bar
@@ -188,6 +194,14 @@ func (r *Reporter) UpdateFileStage(task *FileTask, stage string) {
 	if info, ok := r.activeFiles[task.RelativePath]; ok {
 		info.Stage = stage
 	}
+}
+
+// SetWorkerCount updates the current worker count (used in adaptive mode)
+func (r *Reporter) SetWorkerCount(count int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.currentWorkers = count
 }
 
 // Complete marks the end of copy operation
@@ -343,15 +357,32 @@ func (r *Reporter) printProgressBarLocked() {
 		}
 	}
 
-	progressLine := fmt.Sprintf(
-		"[%s] %6.2f%% | %s/%s | %s/s | ETA %s",
-		bar,
-		sizeProgress,
-		FormatSize(r.processedSize),
-		FormatSize(r.totalSize),
-		FormatSize(int64(displaySpeed)),
-		eta,
-	)
+	// Build progress line
+	var progressLine string
+	if r.isAdaptiveMode {
+		// In adaptive mode, show worker count before ETA
+		progressLine = fmt.Sprintf(
+			"[%s] %6.2f%% | %s/%s | %s/s | Workers: %d | ETA %s",
+			bar,
+			sizeProgress,
+			FormatSize(r.processedSize),
+			FormatSize(r.totalSize),
+			FormatSize(int64(displaySpeed)),
+			r.currentWorkers,
+			eta,
+		)
+	} else {
+		// Non-adaptive mode, don't show worker count
+		progressLine = fmt.Sprintf(
+			"[%s] %6.2f%% | %s/%s | %s/s | ETA %s",
+			bar,
+			sizeProgress,
+			FormatSize(r.processedSize),
+			FormatSize(r.totalSize),
+			FormatSize(int64(displaySpeed)),
+			eta,
+		)
+	}
 
 	if stageStatus != "" {
 		progressLine += " | " + stageStatus
