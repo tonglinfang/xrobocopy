@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -117,7 +118,7 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 	}
 
 	switch switchName {
-	// Multi-threading
+	// Multi-threading - when specified, disables adaptive mode
 	case "MT":
 		if switchValue == "" {
 			config.Workers = 8 // Default
@@ -130,6 +131,16 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 				return fmt.Errorf("/MT value must be between 1 and 128")
 			}
 			config.Workers = n
+		}
+		// Explicitly setting /MT disables adaptive mode (uses fixed workers)
+		config.AdaptiveMode = false
+
+	// Adaptive mode - force enable even if /MT was specified
+	case "ADAPTIVE", "AUTO":
+		config.AdaptiveMode = true
+		// If workers not set, use NumCPU as starting point
+		if config.Workers == 0 {
+			config.Workers = runtime.NumCPU()
 		}
 
 	// Restartable mode
@@ -335,6 +346,12 @@ func PrintRobocopyUsage() {
 
   /MT[:n] :: Do multi-threaded copies with n threads (default 8).
              n must be at least 1 and not greater than 128.
+             NOTE: Specifying /MT disables adaptive mode and uses fixed workers.
+
+ /ADAPTIVE :: Force enable adaptive mode - automatically adjust workers based on
+             network conditions and disk I/O performance.
+             NOTE: Adaptive mode is ENABLED BY DEFAULT when /MT is not specified.
+       /AUTO :: Same as /ADAPTIVE.
 
 ::
 :: File Selection Options :
