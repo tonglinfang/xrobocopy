@@ -19,11 +19,15 @@ func ParseRobocopyArgs() (*Config, error) {
 		os.Exit(0)
 	}
 
-	// Check for help flags (support multiple formats)
+	// Check for help and version flags (support multiple formats)
 	for _, arg := range args {
 		upperArg := strings.ToUpper(arg)
 		if upperArg == "/?" || upperArg == "/HELP" || arg == "--help" || arg == "-h" || arg == "-?" {
 			PrintRobocopyUsage()
+			os.Exit(0)
+		}
+		if upperArg == "/VERSION" || arg == "--version" || arg == "-v" {
+			PrintVersion()
 			os.Exit(0)
 		}
 	}
@@ -68,11 +72,15 @@ func ParseRobocopyArgs() (*Config, error) {
 
 // parseSwitch parses a single switch
 func parseSwitch(arg string, args []string, index *int, config *Config) error {
-	// Handle GNU-style options (--help, -h)
+	// Handle GNU-style options (--help, --version)
 	if strings.HasPrefix(arg, "--") {
 		longOpt := strings.TrimPrefix(arg, "--")
 		if longOpt == "help" {
 			PrintRobocopyUsage()
+			os.Exit(0)
+		}
+		if longOpt == "version" {
+			PrintVersion()
 			os.Exit(0)
 		}
 		// Unknown long option - warn but continue
@@ -80,11 +88,15 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 		return nil
 	}
 
-	// Handle short options (-h, -?)
+	// Handle short options (-h, -?, -v)
 	if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") {
 		shortOpt := strings.TrimPrefix(arg, "-")
 		if shortOpt == "h" || shortOpt == "?" {
 			PrintRobocopyUsage()
+			os.Exit(0)
+		}
+		if shortOpt == "v" {
+			PrintVersion()
 			os.Exit(0)
 		}
 		// Unknown short option - warn but continue
@@ -284,6 +296,11 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 		PrintRobocopyUsage()
 		os.Exit(0)
 
+	// Version
+	case "VERSION":
+		PrintVersion()
+		os.Exit(0)
+
 	default:
 		// Unknown switch - warn but don't fail
 		fmt.Fprintf(os.Stderr, "Warning: Unknown switch /%s\n", switchStr)
@@ -406,4 +423,10 @@ func PrintRobocopyUsage() {
 
 -------------------------------------------------------------------------------
 `)
+}
+
+// PrintVersion prints version information
+func PrintVersion() {
+	fmt.Printf("%s version %s\n", AppName, Version)
+	fmt.Printf("Author: %s\n", Author)
 }

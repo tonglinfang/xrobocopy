@@ -81,23 +81,28 @@ func (l *Logger) SetProgressBarMode(enabled bool) {
 	l.progressBarMode = enabled
 }
 
+// logMessage is a helper method that handles the common logging logic
+// It writes to the appropriate logger based on progress bar mode
+func (l *Logger) logMessage(message string, consoleLogger *log.Logger, fileLogger *log.Logger) {
+	if l.progressBarMode {
+		// In progress bar mode, only write to file (not console)
+		if fileLogger != nil {
+			fileLogger.Println(message)
+		}
+		// If no file configured, suppress output completely
+	} else {
+		// Normal mode - write to console (and file if configured)
+		consoleLogger.Println(message)
+	}
+}
+
 // Info logs an informational message
 func (l *Logger) Info(format string, args ...interface{}) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	message := fmt.Sprintf(format, args...)
-
-	if l.progressBarMode {
-		// In progress bar mode, only write to file (not console)
-		if l.fileInfoLog != nil {
-			l.fileInfoLog.Println(message)
-		}
-		// If no file configured, suppress output completely
-	} else {
-		// Normal mode - write to console (and file if configured)
-		l.infoLog.Println(message)
-	}
+	l.logMessage(message, l.infoLog, l.fileInfoLog)
 }
 
 // Debug logs a debug message (only if log level is debug)
@@ -110,16 +115,7 @@ func (l *Logger) Debug(format string, args ...interface{}) {
 	defer l.mu.Unlock()
 
 	message := fmt.Sprintf(format, args...)
-
-	if l.progressBarMode {
-		// In progress bar mode, only write to file (not console)
-		if l.fileDebugLog != nil {
-			l.fileDebugLog.Println(message)
-		}
-	} else {
-		// Normal mode - write to console (and file if configured)
-		l.debugLog.Println(message)
-	}
+	l.logMessage(message, l.debugLog, l.fileDebugLog)
 }
 
 // Error logs an error message
@@ -128,16 +124,7 @@ func (l *Logger) Error(format string, args ...interface{}) {
 	defer l.mu.Unlock()
 
 	message := fmt.Sprintf(format, args...)
-
-	if l.progressBarMode {
-		// In progress bar mode, only write to file (not console)
-		if l.fileErrorLog != nil {
-			l.fileErrorLog.Println(message)
-		}
-	} else {
-		// Normal mode - write to console (and file if configured)
-		l.errorLog.Println(message)
-	}
+	l.logMessage(message, l.errorLog, l.fileErrorLog)
 }
 
 // LogEvent logs a structured event (useful for observability)

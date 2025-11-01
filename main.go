@@ -5,12 +5,6 @@ import (
 	"os"
 )
 
-// Version information
-const (
-	Version = "1.1.0"
-	AppName = "xrobocopy"
-)
-
 func main() {
 	// Parse command line arguments in Robocopy style
 	config, err := ParseRobocopyArgs()

@@ -183,8 +183,10 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 	return task, nil
 }
 
-// calculateAllChunks calculates all chunks for a file
-func (p *Planner) calculateAllChunks(fileSize int64) []ChunkTask {
+// calculateChunks calculates chunks for a file
+// If incompleteIndices is nil, calculates all chunks
+// If incompleteIndices is provided, calculates only those specific chunks
+func (p *Planner) calculateChunks(fileSize int64, incompleteIndices []int) []ChunkTask {
 	if fileSize == 0 {
 		return []ChunkTask{{Index: 0, Offset: 0, Size: 0}}
 	}
@@ -192,42 +194,48 @@ func (p *Planner) calculateAllChunks(fileSize int64) []ChunkTask {
 	var chunks []ChunkTask
 	chunkSize := p.config.ChunkSize
 
-	for offset := int64(0); offset < fileSize; offset += chunkSize {
-		size := chunkSize
-		if offset+size > fileSize {
-			size = fileSize - offset
-		}
+	// Calculate all chunks if no specific indices provided
+	if incompleteIndices == nil {
+		for offset := int64(0); offset < fileSize; offset += chunkSize {
+			size := chunkSize
+			if offset+size > fileSize {
+				size = fileSize - offset
+			}
 
-		chunks = append(chunks, ChunkTask{
-			Index:  len(chunks),
-			Offset: offset,
-			Size:   size,
-		})
+			chunks = append(chunks, ChunkTask{
+				Index:  len(chunks),
+				Offset: offset,
+				Size:   size,
+			})
+		}
+	} else {
+		// Calculate only specific chunks
+		for _, index := range incompleteIndices {
+			offset := int64(index) * chunkSize
+			size := chunkSize
+			if offset+size > fileSize {
+				size = fileSize - offset
+			}
+
+			chunks = append(chunks, ChunkTask{
+				Index:  index,
+				Offset: offset,
+				Size:   size,
+			})
+		}
 	}
 
 	return chunks
 }
 
-// calculateSpecificChunks calculates specific chunks based on incomplete indices
+// calculateAllChunks calculates all chunks for a file (wrapper for backwards compatibility)
+func (p *Planner) calculateAllChunks(fileSize int64) []ChunkTask {
+	return p.calculateChunks(fileSize, nil)
+}
+
+// calculateSpecificChunks calculates specific chunks based on incomplete indices (wrapper for backwards compatibility)
 func (p *Planner) calculateSpecificChunks(fileSize int64, incompleteIndices []int) []ChunkTask {
-	var chunks []ChunkTask
-	chunkSize := p.config.ChunkSize
-
-	for _, index := range incompleteIndices {
-		offset := int64(index) * chunkSize
-		size := chunkSize
-		if offset+size > fileSize {
-			size = fileSize - offset
-		}
-
-		chunks = append(chunks, ChunkTask{
-			Index:  index,
-			Offset: offset,
-			Size:   size,
-		})
-	}
-
-	return chunks
+	return p.calculateChunks(fileSize, incompleteIndices)
 }
 
 // shouldIncludeFile checks if a file should be included based on filters

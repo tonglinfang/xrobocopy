@@ -10,6 +10,15 @@ import (
 	"time"
 )
 
+const (
+	// Version is the application version
+	Version = "1.0.0"
+	// Author is the application author
+	Author = "Cani"
+	// AppName is the application name
+	AppName = "xrobocopy"
+)
+
 // SecureChannelType defines the type of secure channel
 type SecureChannelType string
 
