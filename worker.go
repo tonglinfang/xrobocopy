@@ -97,10 +97,8 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 		close(taskChan)
 	}()
 
-	// Start initial workers
-	for i := 0; i < wp.config.Workers; i++ {
-		wp.startWorker(i, taskChan, errChan)
-	}
+	// Start initial workers with gradual warm-up to avoid connection burst
+	wp.startWorkersGradually(wp.config.Workers, taskChan, errChan)
 
 	// If adaptive mode is enabled, start the scaling monitor
 	scalingDone := make(chan struct{})
@@ -132,6 +130,51 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 	}
 
 	return nil
+}
+
+// startWorkersGradually starts workers in batches to avoid connection burst
+func (wp *WorkerPool) startWorkersGradually(targetWorkers int, taskChan <-chan *FileTask, errChan chan<- error) {
+	if targetWorkers <= 0 {
+		return
+	}
+
+	// Determine batch size and delay based on total workers
+	batchSize := 10
+	delayBetweenBatches := 5 * time.Second
+
+	// For small number of workers, start all at once
+	if targetWorkers <= 10 {
+		for i := 0; i < targetWorkers; i++ {
+			wp.startWorker(i, taskChan, errChan)
+		}
+		wp.logger.Info("Started %d workers", targetWorkers)
+		return
+	}
+
+	// For larger deployments, use gradual warm-up
+	wp.logger.Info("Starting %d workers in batches of %d (warm-up mode)", targetWorkers, batchSize)
+
+	for started := 0; started < targetWorkers; started += batchSize {
+		end := started + batchSize
+		if end > targetWorkers {
+			end = targetWorkers
+		}
+
+		// Start this batch
+		for i := started; i < end; i++ {
+			wp.startWorker(i, taskChan, errChan)
+		}
+
+		currentBatch := end - started
+		wp.logger.Debug("Started batch of %d workers (%d/%d total)", currentBatch, end, targetWorkers)
+
+		// Wait before starting next batch (except for the last batch)
+		if end < targetWorkers {
+			time.Sleep(delayBetweenBatches)
+		}
+	}
+
+	wp.logger.Info("All %d workers started (warm-up complete)", targetWorkers)
 }
 
 // startWorker starts a new worker
