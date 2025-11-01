@@ -23,6 +23,10 @@ type AdaptiveScaler struct {
 	lastScaleTime  time.Time
 	scaleHistory   []int
 
+	// Backoff strategy for handling consecutive failures
+	consecutiveFailures int
+	backoffMultiplier   float64
+
 	running        bool
 	stopCh         chan struct{}
 	mu             sync.RWMutex
@@ -40,19 +44,26 @@ func NewAdaptiveScaler(config *Config, netMonitor *NetworkMonitor, diskMonitor *
 		minWorkers = config.Workers / 4
 	}
 
-	return &AdaptiveScaler{
-		config:         config,
-		logger:         logger,
-		netMonitor:     netMonitor,
-		diskMonitor:    diskMonitor,
-		currentWorkers: config.Workers,
-		targetWorkers:  config.Workers,
-		minWorkers:     minWorkers,
-		maxWorkers:     maxWorkers,
-		lastScaleTime:  time.Now(),
-		scaleHistory:   make([]int, 0, 10),
-		stopCh:         make(chan struct{}),
+	as := &AdaptiveScaler{
+		config:              config,
+		logger:              logger,
+		netMonitor:          netMonitor,
+		diskMonitor:         diskMonitor,
+		currentWorkers:      config.Workers,
+		targetWorkers:       config.Workers,
+		minWorkers:          minWorkers,
+		maxWorkers:          maxWorkers,
+		lastScaleTime:       time.Now(),
+		scaleHistory:        make([]int, 0, 10),
+		consecutiveFailures: 0,
+		backoffMultiplier:   1.0,
+		stopCh:              make(chan struct{}),
 	}
+
+	// Apply protocol-specific limits to avoid overwhelming servers
+	as.applyProtocolLimits()
+
+	return as
 }
 
 // Start starts the adaptive scaler
@@ -106,13 +117,33 @@ func (as *AdaptiveScaler) evaluateAndScale() {
 	as.mu.Lock()
 	defer as.mu.Unlock()
 
-	// Don't scale too frequently (minimum 30 seconds between scales)
-	if time.Since(as.lastScaleTime) < 30*time.Second {
+	// Get metrics first to check error conditions
+	netMetrics := as.netMonitor.GetMetrics()
+
+	// Update backoff based on error rate
+	if netMetrics.ErrorRate > 0.1 {
+		// High error rate - increase backoff
+		as.consecutiveFailures++
+		if as.backoffMultiplier < 5.0 {
+			as.backoffMultiplier *= 1.5
+		}
+		as.logger.Debug("High error rate detected (%.1f%%), backoff multiplier: %.2f",
+			netMetrics.ErrorRate*100, as.backoffMultiplier)
+	} else if netMetrics.ErrorRate < 0.01 {
+		// Low error rate - reset backoff
+		if as.consecutiveFailures > 0 {
+			as.logger.Debug("Error rate normalized, resetting backoff")
+		}
+		as.consecutiveFailures = 0
+		as.backoffMultiplier = 1.0
+	}
+
+	// Apply adaptive evaluation interval based on backoff
+	minInterval := time.Duration(float64(30*time.Second) * as.backoffMultiplier)
+	if time.Since(as.lastScaleTime) < minInterval {
 		return
 	}
 
-	// Get metrics
-	netMetrics := as.netMonitor.GetMetrics()
 	diskMetrics := as.diskMonitor.GetMetrics()
 	diskUtil := as.diskMonitor.GetUtilization()
 
@@ -135,21 +166,36 @@ func (as *AdaptiveScaler) evaluateAndScale() {
 	as.logger.Debug("Adaptive scaling scores - Network: %.2f, Disk: %.2f, CPU: %.2f, Overall: %.2f",
 		networkScore, diskScore, cpuScore, overallScore)
 
-	// Decide on scaling action
-	if overallScore > 0.7 {
-		// System is performing well, can increase workers
-		newTarget = as.currentWorkers + 1
-		as.logger.Debug("System performing well (score: %.2f), considering scale up", overallScore)
-	} else if overallScore < 0.3 {
-		// System is struggling, reduce workers
-		decrease := 1
-		if overallScore < 0.15 {
-			decrease = 2 // More aggressive decrease if really struggling
+	// Check bandwidth limit before deciding to scale up
+	if as.config.BandwidthLimit > 0 && overallScore > 0.7 {
+		currentThroughput := netMetrics.Throughput
+		if currentThroughput > 0 {
+			utilizationPct := float64(currentThroughput) / float64(as.config.BandwidthLimit)
+
+			if utilizationPct > 0.9 {
+				as.logger.Debug("Bandwidth limit nearly reached (%.0f%%), preventing scale up despite good score",
+					utilizationPct*100)
+				return
+			} else if utilizationPct > 0.8 {
+				as.logger.Debug("Bandwidth utilization high (%.0f%%), scale up with caution",
+					utilizationPct*100)
+			}
 		}
-		newTarget = as.currentWorkers - decrease
-		as.logger.Debug("System struggling (score: %.2f), considering scale down by %d", overallScore, decrease)
+	}
+
+	// Decide on scaling action with progressive scale step
+	scaleStep := as.calculateScaleStep(overallScore)
+
+	if scaleStep > 0 {
+		// Scale up
+		newTarget = as.currentWorkers + scaleStep
+		as.logger.Debug("System performing well (score: %.2f), scaling up by %d workers", overallScore, scaleStep)
+	} else if scaleStep < 0 {
+		// Scale down
+		newTarget = as.currentWorkers + scaleStep // scaleStep is negative
+		as.logger.Debug("System struggling (score: %.2f), scaling down by %d workers", overallScore, -scaleStep)
 	} else {
-		// System is balanced, no change needed
+		// No change
 		as.logger.Debug("System balanced (score: %.2f), maintaining %d workers", overallScore, as.currentWorkers)
 		return
 	}
@@ -301,12 +347,102 @@ func (as *AdaptiveScaler) GetScalingStats() map[string]interface{} {
 	defer as.mu.RUnlock()
 
 	return map[string]interface{}{
-		"current_workers":    as.currentWorkers,
-		"target_workers":     as.targetWorkers,
-		"min_workers":        as.minWorkers,
-		"max_workers":        as.maxWorkers,
-		"last_scale_time":    as.lastScaleTime.Format(time.RFC3339),
-		"scale_history":      as.scaleHistory,
-		"time_since_scale":   time.Since(as.lastScaleTime).Seconds(),
+		"current_workers":       as.currentWorkers,
+		"target_workers":        as.targetWorkers,
+		"min_workers":           as.minWorkers,
+		"max_workers":           as.maxWorkers,
+		"last_scale_time":       as.lastScaleTime.Format(time.RFC3339),
+		"scale_history":         as.scaleHistory,
+		"time_since_scale":      time.Since(as.lastScaleTime).Seconds(),
+		"consecutive_failures":  as.consecutiveFailures,
+		"backoff_multiplier":    as.backoffMultiplier,
+	}
+}
+
+// calculateScaleStep determines how many workers to add/remove based on score and utilization
+func (as *AdaptiveScaler) calculateScaleStep(overallScore float64) int {
+	// Calculate current capacity utilization
+	utilizationPct := float64(as.currentWorkers) / float64(as.maxWorkers)
+
+	if overallScore > 0.7 {
+		// System is performing well - scale up with progressive strategy
+		switch {
+		case utilizationPct < 0.5:
+			// Plenty of headroom - can scale aggressively
+			return 2
+		case utilizationPct < 0.75:
+			// Moderate utilization - normal scaling
+			return 1
+		case utilizationPct < 0.9:
+			// High utilization - slow down scaling
+			// Only scale if we haven't scaled recently (extra time beyond normal 30s)
+			if time.Since(as.lastScaleTime) < 60*time.Second {
+				return 0 // Wait longer before scaling near capacity
+			}
+			return 1
+		default:
+			// Very high utilization (>90%) - stop scaling
+			return 0
+		}
+	} else if overallScore < 0.3 {
+		// System is struggling - scale down
+		if overallScore < 0.15 {
+			// Severe issues - aggressive scale down
+			return -2
+		}
+		// Moderate issues - normal scale down
+		return -1
+	}
+
+	// Balanced - no change
+	return 0
+}
+
+// applyProtocolLimits applies protocol-specific worker limits to avoid connection issues
+func (as *AdaptiveScaler) applyProtocolLimits() {
+	originalMax := as.maxWorkers
+
+	switch as.config.SecureChannel {
+	case SecureChannelSSH:
+		// SFTP/SSH servers typically have MaxStartups limit (default 10:30:100 in OpenSSH)
+		// Conservative limit to avoid connection rejections
+		if as.maxWorkers > 10 {
+			as.maxWorkers = 10
+			as.logger.Info("Applied SSH protocol limit: max workers reduced to 10 (SSH connection limits)")
+		}
+		// Also reduce initial workers if needed
+		if as.currentWorkers > 10 {
+			as.currentWorkers = 10
+			as.targetWorkers = 10
+		}
+
+	case SecureChannelTLS:
+		// HTTPS/TLS can typically handle more connections
+		// But still apply reasonable limit for file servers
+		if as.maxWorkers > 64 {
+			as.maxWorkers = 64
+			as.logger.Info("Applied TLS protocol limit: max workers reduced to 64")
+		}
+
+	case SecureChannelNone:
+		// SMB/CIFS/NFS protocols
+		// These can handle moderate concurrency but shouldn't be overloaded
+		if as.maxWorkers > 64 {
+			as.maxWorkers = 64
+			as.logger.Info("Applied file share protocol limit: max workers reduced to 64")
+		}
+	}
+
+	// Ensure current/target workers don't exceed new max
+	if as.currentWorkers > as.maxWorkers {
+		as.currentWorkers = as.maxWorkers
+		as.targetWorkers = as.maxWorkers
+		as.logger.Info("Adjusted initial workers from %d to %d due to protocol limits",
+			originalMax, as.maxWorkers)
+	}
+
+	// Adjust min workers if needed
+	if as.minWorkers > as.maxWorkers {
+		as.minWorkers = 1
 	}
 }
