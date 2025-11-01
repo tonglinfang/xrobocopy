@@ -1,0 +1,455 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Reporter tracks and reports progress of file copy operations
+type Reporter struct {
+	config *Config
+	logger *Logger
+
+	// Statistics
+	totalFiles         int
+	totalSize          int64
+	totalChunks        int
+	processedSize      int64
+	completedFiles     int
+	failedFiles        int
+	skippedFiles       int
+	completedChunks    int
+	lastProgressLineLen int
+	smoothedSpeed       float64
+
+	// Timing
+	startTime time.Time
+	endTime   time.Time
+
+	// Current operations (support multiple workers)
+	activeFiles map[string]*ActiveFileInfo
+
+	// Failed files tracking
+	failedFilesList []string
+
+	// Progress update control
+	stopProgress chan bool
+
+	mu sync.Mutex
+}
+
+// ActiveFileInfo tracks information about a file being copied
+type ActiveFileInfo struct {
+	RelativePath string
+	Size         int64
+	StartTime    time.Time
+	WorkerID     int
+	Stage        string
+}
+
+const (
+	stageCopying   = "copying"
+	stageSyncing   = "syncing"
+	stageVerifying = "verifying"
+	stageMetadata  = "metadata"
+)
+
+// NewReporter creates a new reporter
+func NewReporter(config *Config, logger *Logger) *Reporter {
+	return &Reporter{
+		config:       config,
+		logger:       logger,
+		activeFiles:  make(map[string]*ActiveFileInfo),
+		stopProgress: make(chan bool),
+	}
+}
+
+// Start initializes the reporter with task information
+func (r *Reporter) Start(tasks []*FileTask) {
+	r.mu.Lock()
+	r.totalFiles = len(tasks)
+	r.totalSize = GetTotalSize(tasks)
+	r.processedSize = r.calculateInitialProcessedSize(tasks)
+	r.totalChunks = GetTotalChunks(tasks)
+	r.startTime = time.Now()
+	r.mu.Unlock()
+
+	// Show initial info before starting progress bar
+	r.logger.Info("=== Copy Operation Started ===")
+	r.logger.Info("Total files: %d", r.totalFiles)
+	r.logger.Info("Total size: %s", FormatSize(r.totalSize))
+	r.logger.Info("Total chunks: %d", r.totalChunks)
+
+	// Enable progress bar mode in logger to suppress console logs
+	if r.config.Progress == ProgressBar {
+		r.logger.SetProgressBarMode(true)
+		go r.progressUpdater()
+	}
+}
+
+// FileStart marks the start of a file copy operation
+func (r *Reporter) FileStart(task *FileTask, workerID int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.activeFiles[task.RelativePath] = &ActiveFileInfo{
+		RelativePath: task.RelativePath,
+		Size:         task.Size,
+		StartTime:    time.Now(),
+		WorkerID:     workerID,
+		Stage:        stageCopying,
+	}
+
+	if r.config.Progress == ProgressSummary {
+		r.logger.Info("Worker %d started: %s (%s)", workerID, task.RelativePath, FormatSize(task.Size))
+	}
+}
+
+// FileComplete marks successful completion of a file copy
+func (r *Reporter) FileComplete(task *FileTask) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Remove from active files
+	delete(r.activeFiles, task.RelativePath)
+
+	r.completedFiles++
+
+	if r.config.Progress == ProgressSummary {
+		r.printProgress()
+	}
+}
+
+// FileFailed marks a file copy failure
+func (r *Reporter) FileFailed(task *FileTask, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	// Remove from active files
+	delete(r.activeFiles, task.RelativePath)
+
+	r.failedFiles++
+	r.failedFilesList = append(r.failedFilesList, fmt.Sprintf("%s: %v", task.RelativePath, err))
+
+	// In progress bar mode, errors are logged to file only (console is suppressed by logger)
+	if r.config.Progress != ProgressQuiet {
+		r.logger.Error("Failed: %s - %v", task.RelativePath, err)
+	}
+}
+
+// FileSkipped marks a file as skipped
+func (r *Reporter) FileSkipped(task *FileTask) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.skippedFiles++
+
+	if r.config.LogLevel == LogLevelDebug {
+		r.logger.Debug("Skipped: %s", task.RelativePath)
+	}
+}
+
+// ChunkComplete marks completion of a chunk
+func (r *Reporter) ChunkComplete(task *FileTask, chunk ChunkTask) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.completedChunks++
+}
+
+// AddProcessedBytes increments processed size for fine-grained progress updates
+func (r *Reporter) AddProcessedBytes(bytes int64) {
+	if bytes == 0 {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.processedSize += bytes
+	if r.processedSize < 0 {
+		r.processedSize = 0
+	} else if r.processedSize > r.totalSize {
+		r.processedSize = r.totalSize
+	}
+
+	if r.config.Progress == ProgressBar {
+		r.printProgressBarLocked()
+	}
+}
+
+// UpdateFileStage sets the current processing stage for an active file
+func (r *Reporter) UpdateFileStage(task *FileTask, stage string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if info, ok := r.activeFiles[task.RelativePath]; ok {
+		info.Stage = stage
+	}
+}
+
+// Complete marks the end of copy operation
+func (r *Reporter) Complete() {
+	r.mu.Lock()
+	r.endTime = time.Now()
+	r.mu.Unlock()
+
+	// Stop progress updater and disable progress bar mode
+	if r.config.Progress == ProgressBar {
+		r.stopProgress <- true
+		time.Sleep(100 * time.Millisecond) // Give time for final update
+		fmt.Println() // New line after progress bar
+		r.logger.SetProgressBarMode(false) // Re-enable console logging for summary
+	}
+}
+
+// PrintSummary prints the final summary report
+func (r *Reporter) PrintSummary() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	duration := r.endTime.Sub(r.startTime)
+	avgSpeed := float64(r.processedSize) / duration.Seconds()
+
+	r.logger.Info("\n=== Copy Operation Summary ===")
+	r.logger.Info("Duration: %s", formatDuration(duration))
+	r.logger.Info("Total files: %d", r.totalFiles)
+	r.logger.Info("Completed: %d", r.completedFiles)
+	r.logger.Info("Failed: %d", r.failedFiles)
+	r.logger.Info("Skipped: %d", r.skippedFiles)
+	r.logger.Info("Total size: %s", FormatSize(r.totalSize))
+	r.logger.Info("Processed: %s", FormatSize(r.processedSize))
+	r.logger.Info("Average speed: %s/s", FormatSize(int64(avgSpeed)))
+
+	if len(r.failedFilesList) > 0 {
+		r.logger.Info("\n=== Failed Files ===")
+		for _, failed := range r.failedFilesList {
+			r.logger.Info("  - %s", failed)
+		}
+	}
+}
+
+// PrintDryRun prints dry-run information
+func (r *Reporter) PrintDryRun(tasks []*FileTask) {
+	r.logger.Info("\n=== Dry Run - Files to be copied ===")
+	r.logger.Info(FormatTaskSummary(tasks))
+
+	if r.config.LogLevel == LogLevelDebug {
+		r.logger.Info("\n=== File List ===")
+		for i, task := range tasks {
+			resumeTag := ""
+			if task.IsResume {
+				resumeTag = " [RESUME]"
+			}
+			r.logger.Info("%4d. %s (%s)%s", i+1, task.RelativePath, FormatSize(task.Size), resumeTag)
+		}
+	}
+}
+
+// printProgress prints current progress
+func (r *Reporter) printProgress() {
+	if r.config.Progress == ProgressQuiet {
+		return
+	}
+
+	progress := float64(r.completedFiles) / float64(r.totalFiles) * 100
+	r.logger.Info("Progress: %.1f%% (%d/%d files)", progress, r.completedFiles, r.totalFiles)
+}
+
+// progressUpdater updates progress bar in real-time
+func (r *Reporter) progressUpdater() {
+	ticker := time.NewTicker(500 * time.Millisecond) // Update every 500ms
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			r.printProgressBar()
+		case <-r.stopProgress:
+			r.printProgressBar() // Final update
+			return
+		}
+	}
+}
+
+// printProgressBar prints an enhanced progress bar with detailed information
+func (r *Reporter) printProgressBar() {
+	if r.config.Progress != ProgressBar {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.printProgressBarLocked()
+}
+
+func (r *Reporter) printProgressBarLocked() {
+	// Calculate progress percentage based on size (more accurate than file count)
+	sizeProgress := 0.0
+	if r.totalSize > 0 {
+		sizeProgress = float64(r.processedSize) / float64(r.totalSize) * 100
+	}
+
+	// Create progress bar (use size progress as it's more accurate)
+	barWidth := 40
+	filledWidth := int(sizeProgress / 100 * float64(barWidth))
+	if filledWidth > barWidth {
+		filledWidth = barWidth
+	}
+	bar := strings.Repeat("█", filledWidth) + strings.Repeat("░", barWidth-filledWidth)
+
+	// capture current stage counts for UX hints
+	stageCounts := make(map[string]int)
+	for _, info := range r.activeFiles {
+		stageCounts[info.Stage]++
+	}
+	stageStatus := r.formatStageStatus(stageCounts, sizeProgress)
+
+	// Calculate speed and time
+	elapsed := time.Since(r.startTime)
+	speed := float64(0)
+	if elapsed.Seconds() > 0 {
+		speed = float64(r.processedSize) / elapsed.Seconds()
+	}
+
+	if speed > 0 {
+		const alpha = 0.2
+		if r.smoothedSpeed == 0 {
+			r.smoothedSpeed = speed
+		} else {
+			r.smoothedSpeed = alpha*speed + (1-alpha)*r.smoothedSpeed
+		}
+	}
+
+	displaySpeed := r.smoothedSpeed
+	if displaySpeed <= 0 {
+		displaySpeed = speed
+	}
+
+	// Calculate ETA
+	eta := "calculating..."
+	if displaySpeed > 0 && r.processedSize > 0 && elapsed > 2*time.Second {
+		remainingBytes := r.totalSize - r.processedSize
+		if remainingBytes < 0 {
+			remainingBytes = 0
+		}
+		remainingSeconds := float64(remainingBytes) / displaySpeed
+		if remainingSeconds >= 0 {
+			etaDuration := time.Duration(remainingSeconds * float64(time.Second))
+			eta = formatDuration(etaDuration)
+		}
+	}
+
+	progressLine := fmt.Sprintf(
+		"[%s] %6.2f%% | %s/%s | %s/s | ETA %s",
+		bar,
+		sizeProgress,
+		FormatSize(r.processedSize),
+		FormatSize(r.totalSize),
+		FormatSize(int64(displaySpeed)),
+		eta,
+	)
+
+	if stageStatus != "" {
+		progressLine += " | " + stageStatus
+	}
+
+	// Ensure we overwrite any longer previous line to avoid visual artifacts
+	padding := ""
+	if r.lastProgressLineLen > len(progressLine) {
+		padding = strings.Repeat(" ", r.lastProgressLineLen-len(progressLine))
+	}
+
+	// Print single-line progress similar to native Robocopy
+	fmt.Printf("\r%s%s", progressLine, padding)
+	r.lastProgressLineLen = len(progressLine)
+}
+
+func (r *Reporter) formatStageStatus(stageCounts map[string]int, sizeProgress float64) string {
+	if count := stageCounts[stageVerifying]; count > 0 {
+		return fmt.Sprintf("Finishing: verifying %d file(s)", count)
+	}
+	if count := stageCounts[stageMetadata]; count > 0 {
+		return fmt.Sprintf("Finishing: finalizing %d file(s)", count)
+	}
+	if count := stageCounts[stageSyncing]; count > 0 && sizeProgress >= 90 {
+		return fmt.Sprintf("Finishing: syncing %d file(s)", count)
+	}
+	return ""
+}
+
+// GetStats returns current statistics
+func (r *Reporter) GetStats() map[string]interface{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	elapsed := time.Since(r.startTime)
+	speed := float64(r.processedSize) / elapsed.Seconds()
+
+	// Get active files list
+	activeFilesList := make([]string, 0, len(r.activeFiles))
+	for path := range r.activeFiles {
+		activeFilesList = append(activeFilesList, path)
+	}
+
+	return map[string]interface{}{
+		"total_files":      r.totalFiles,
+		"completed_files":  r.completedFiles,
+		"failed_files":     r.failedFiles,
+		"skipped_files":    r.skippedFiles,
+		"total_size":       r.totalSize,
+		"processed_size":   r.processedSize,
+		"total_chunks":     r.totalChunks,
+		"completed_chunks": r.completedChunks,
+		"elapsed_seconds":  elapsed.Seconds(),
+		"speed_bytes_sec":  int64(speed),
+		"active_files":     activeFilesList,
+	}
+}
+
+// formatDuration formats a duration into human-readable string
+func formatDuration(d time.Duration) string {
+	hours := int(d.Hours())
+	minutes := int(d.Minutes()) % 60
+	seconds := int(d.Seconds()) % 60
+
+	if hours > 0 {
+		return fmt.Sprintf("%dh %dm %ds", hours, minutes, seconds)
+	}
+	if minutes > 0 {
+		return fmt.Sprintf("%dm %ds", minutes, seconds)
+	}
+	return fmt.Sprintf("%ds", seconds)
+}
+
+// calculateInitialProcessedSize preloads already copied bytes (e.g., resumed files)
+func (r *Reporter) calculateInitialProcessedSize(tasks []*FileTask) int64 {
+	var total int64
+	for _, task := range tasks {
+		remaining := totalChunkBytes(task.Chunks)
+		completed := task.Size - remaining
+		if completed < 0 {
+			completed = 0
+		}
+		total += completed
+	}
+
+	if total < 0 {
+		return 0
+	}
+	if total > r.totalSize {
+		return r.totalSize
+	}
+	return total
+}
+
+func totalChunkBytes(chunks []ChunkTask) int64 {
+	var total int64
+	for _, chunk := range chunks {
+		total += chunk.Size
+	}
+	return total
+}

@@ -1,0 +1,419 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// WorkerPool manages parallel file copy operations
+type WorkerPool struct {
+	config      *Config
+	resumeStore *ResumeStore
+	reporter    *Reporter
+	netMonitor  *NetworkMonitor
+	logger      *Logger
+
+	// Bandwidth limiter
+	bandwidthLimiter *BandwidthLimiter
+}
+
+const progressBufferSize int64 = 512 * 1024 // 512KB per progress update
+
+// NewWorkerPool creates a new worker pool
+func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter, netMonitor *NetworkMonitor, logger *Logger) *WorkerPool {
+	wp := &WorkerPool{
+		config:      config,
+		resumeStore: resumeStore,
+		reporter:    reporter,
+		netMonitor:  netMonitor,
+		logger:      logger,
+	}
+
+	// Initialize bandwidth limiter if needed
+	if config.BandwidthLimit > 0 {
+		wp.bandwidthLimiter = NewBandwidthLimiter(config.BandwidthLimit)
+		logger.Info("Bandwidth limit enabled: %s/s", FormatSize(config.BandwidthLimit))
+	}
+
+	return wp
+}
+
+// Execute executes all file copy tasks
+func (wp *WorkerPool) Execute(tasks []*FileTask) error {
+	if len(tasks) == 0 {
+		wp.logger.Info("No files to copy")
+		return nil
+	}
+
+	wp.logger.Info("Starting copy with %d workers", wp.config.Workers)
+	wp.reporter.Start(tasks)
+
+	// Create task channel
+	taskChan := make(chan *FileTask, len(tasks))
+	for _, task := range tasks {
+		taskChan <- task
+	}
+	close(taskChan)
+
+	// Create error channel
+	errChan := make(chan error, wp.config.Workers)
+
+	// Start workers
+	var wg sync.WaitGroup
+	for i := 0; i < wp.config.Workers; i++ {
+		wg.Add(1)
+		go func(workerID int) {
+			defer wg.Done()
+			wp.worker(workerID, taskChan, errChan)
+		}(i)
+	}
+
+	// Wait for all workers to complete
+	wg.Wait()
+	close(errChan)
+
+	// Collect errors
+	var errors []error
+	for err := range errChan {
+		if err != nil {
+			errors = append(errors, err)
+		}
+	}
+
+	wp.reporter.Complete()
+
+	if len(errors) > 0 {
+		return fmt.Errorf("encountered %d errors during copy", len(errors))
+	}
+
+	return nil
+}
+
+// worker processes file tasks
+func (wp *WorkerPool) worker(workerID int, taskChan <-chan *FileTask, errChan chan<- error) {
+	wp.logger.Debug("Worker %d started", workerID)
+
+	for task := range taskChan {
+		wp.logger.Debug("Worker %d processing: %s", workerID, task.RelativePath)
+		wp.reporter.FileStart(task, workerID)
+
+		if err := wp.copyFile(task); err != nil {
+			wp.logger.Error("Worker %d failed to copy %s: %v", workerID, task.RelativePath, err)
+			wp.reporter.FileFailed(task, err)
+			errChan <- err
+		} else {
+			wp.logger.Debug("Worker %d completed: %s", workerID, task.RelativePath)
+			wp.reporter.FileComplete(task)
+		}
+	}
+
+	wp.logger.Debug("Worker %d finished", workerID)
+}
+
+// copyFile copies a single file with chunking and retry logic
+func (wp *WorkerPool) copyFile(task *FileTask) error {
+	// Ensure destination directory exists
+	destDir := filepath.Dir(task.DestPath)
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return fmt.Errorf("failed to create destination directory: %w", err)
+	}
+
+	// Open source file
+	srcFile, err := os.Open(task.SourcePath)
+	if err != nil {
+		return fmt.Errorf("failed to open source file: %w", err)
+	}
+	defer srcFile.Close()
+
+	// Open or create destination file
+	destFile, err := os.OpenFile(task.DestPath, os.O_CREATE|os.O_WRONLY, 0644)
+	if err != nil {
+		return fmt.Errorf("failed to open destination file: %w", err)
+	}
+	defer destFile.Close()
+
+	// Set file size
+	if err := destFile.Truncate(task.Size); err != nil {
+		return fmt.Errorf("failed to set file size: %w", err)
+	}
+
+	// Copy each chunk
+	for _, chunk := range task.Chunks {
+		if err := wp.copyChunkWithRetry(task, srcFile, destFile, chunk); err != nil {
+			return fmt.Errorf("failed to copy chunk %d: %w", chunk.Index, err)
+		}
+
+		// Update resume store
+		if err := wp.resumeStore.UpdateChunkCompletion(task.RelativePath, chunk.Index); err != nil {
+			wp.logger.Error("Failed to update chunk completion: %v", err)
+		}
+
+		wp.reporter.ChunkComplete(task, chunk)
+	}
+
+	// Sync to ensure data is written to disk
+	wp.reporter.UpdateFileStage(task, stageSyncing)
+	if err := destFile.Sync(); err != nil {
+		return fmt.Errorf("failed to sync file: %w", err)
+	}
+
+	// Close files before verification
+	srcFile.Close()
+	destFile.Close()
+
+	// Verify file if needed
+	if wp.config.Verify != VerifyNone {
+		wp.reporter.UpdateFileStage(task, stageVerifying)
+		if err := wp.verifyFile(task); err != nil {
+			return fmt.Errorf("verification failed: %w", err)
+		}
+	}
+
+	// Copy file metadata (modification time, permissions)
+	wp.reporter.UpdateFileStage(task, stageMetadata)
+	if err := wp.copyMetadata(task); err != nil {
+		wp.logger.Error("Failed to copy metadata for %s: %v", task.RelativePath, err)
+		// Don't fail the entire copy for metadata errors
+	}
+
+	return nil
+}
+
+// copyChunkWithRetry copies a chunk with retry logic
+func (wp *WorkerPool) copyChunkWithRetry(task *FileTask, srcFile, destFile *os.File, chunk ChunkTask) error {
+	var lastErr error
+	retryInterval := wp.config.RetryInterval
+
+	for attempt := 0; attempt <= wp.config.Retry; attempt++ {
+		if attempt > 0 {
+			wp.logger.Debug("Retrying chunk %d of %s (attempt %d/%d)",
+				chunk.Index, task.RelativePath, attempt, wp.config.Retry)
+			time.Sleep(retryInterval)
+
+			// Exponential backoff
+			retryInterval *= 2
+			if retryInterval > wp.config.RetryBackoffMax {
+				retryInterval = wp.config.RetryBackoffMax
+			}
+		}
+
+		err := wp.copyChunk(srcFile, destFile, chunk)
+		if err == nil {
+			return nil
+		}
+
+		lastErr = err
+		wp.logger.Error("Chunk %d copy failed (attempt %d): %v", chunk.Index, attempt+1, err)
+	}
+
+	return fmt.Errorf("chunk copy failed after %d attempts: %w", wp.config.Retry+1, lastErr)
+}
+
+// copyChunk copies a single chunk
+func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) error {
+	if chunk.Size == 0 {
+		return nil
+	}
+
+	bufferSize := chunk.Size
+	if bufferSize > progressBufferSize {
+		bufferSize = progressBufferSize
+	}
+	buffer := make([]byte, int(bufferSize))
+	bytesRemaining := chunk.Size
+	offset := chunk.Offset
+	var reportedBytes int64
+	success := false
+	defer func() {
+		if !success && reportedBytes > 0 {
+			wp.reporter.AddProcessedBytes(-reportedBytes)
+		}
+	}()
+
+	for bytesRemaining > 0 {
+		currentSize := bufferSize
+		if bytesRemaining < currentSize {
+			currentSize = bytesRemaining
+		}
+
+		buf := buffer[:int(currentSize)]
+		n, err := srcFile.ReadAt(buf, offset)
+		if err != nil && err != io.EOF {
+			return fmt.Errorf("failed to read chunk: %w", err)
+		}
+		if int64(n) != currentSize {
+			return fmt.Errorf("read size mismatch: expected %d, got %d", currentSize, n)
+		}
+
+		if wp.bandwidthLimiter != nil {
+			wp.bandwidthLimiter.Wait(int64(n))
+		}
+
+		written, err := destFile.WriteAt(buf[:n], offset)
+		if err != nil {
+			return fmt.Errorf("failed to write chunk: %w", err)
+		}
+		if written != n {
+			return fmt.Errorf("write size mismatch: expected %d, got %d", n, written)
+		}
+
+		wp.reporter.AddProcessedBytes(int64(n))
+		reportedBytes += int64(n)
+
+		bytesRemaining -= int64(n)
+		offset += int64(n)
+	}
+
+	success = true
+	return nil
+}
+
+// verifyFile verifies the integrity of copied file
+func (wp *WorkerPool) verifyFile(task *FileTask) error {
+	if wp.config.Verify == VerifySize {
+		// Size verification only
+		srcInfo, err := os.Stat(task.SourcePath)
+		if err != nil {
+			return fmt.Errorf("failed to stat source: %w", err)
+		}
+		destInfo, err := os.Stat(task.DestPath)
+		if err != nil {
+			return fmt.Errorf("failed to stat destination: %w", err)
+		}
+
+		if srcInfo.Size() != destInfo.Size() {
+			return fmt.Errorf("size mismatch: source=%d, dest=%d", srcInfo.Size(), destInfo.Size())
+		}
+
+		wp.logger.Debug("Size verification passed for %s", task.RelativePath)
+		return nil
+	}
+
+	if wp.config.Verify == VerifyHash {
+		// Hash verification (SHA256)
+		// Open source file for reading
+		srcFile, err := os.Open(task.SourcePath)
+		if err != nil {
+			return fmt.Errorf("failed to open source for verification: %w", err)
+		}
+		defer srcFile.Close()
+
+		// Open destination file for reading
+		destFile, err := os.Open(task.DestPath)
+		if err != nil {
+			return fmt.Errorf("failed to open destination for verification: %w", err)
+		}
+		defer destFile.Close()
+
+		srcHash, err := calculateFileHash(srcFile)
+		if err != nil {
+			return fmt.Errorf("failed to calculate source hash: %w", err)
+		}
+
+		destHash, err := calculateFileHash(destFile)
+		if err != nil {
+			return fmt.Errorf("failed to calculate destination hash: %w", err)
+		}
+
+		if srcHash != destHash {
+			return fmt.Errorf("hash mismatch: source=%s, dest=%s", srcHash, destHash)
+		}
+
+		wp.logger.Debug("Hash verification passed for %s", task.RelativePath)
+		return nil
+	}
+
+	return nil
+}
+
+// calculateFileHash calculates SHA256 hash of a file
+func calculateFileHash(file *os.File) (string, error) {
+	// Seek to beginning
+	if _, err := file.Seek(0, 0); err != nil {
+		return "", err
+	}
+
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		return "", err
+	}
+
+	return hex.EncodeToString(hasher.Sum(nil)), nil
+}
+
+// calculateChunkCRC32 calculates CRC32 checksum of a chunk (faster than SHA256)
+func calculateChunkCRC32(data []byte) uint32 {
+	return crc32.ChecksumIEEE(data)
+}
+
+// copyMetadata copies file metadata (timestamps, permissions)
+func (wp *WorkerPool) copyMetadata(task *FileTask) error {
+	// Get source file info
+	srcInfo, err := os.Stat(task.SourcePath)
+	if err != nil {
+		return fmt.Errorf("failed to stat source: %w", err)
+	}
+
+	// Set modification time
+	modTime := srcInfo.ModTime()
+	if err := os.Chtimes(task.DestPath, modTime, modTime); err != nil {
+		return fmt.Errorf("failed to set modification time: %w", err)
+	}
+
+	// Set permissions
+	if err := os.Chmod(task.DestPath, srcInfo.Mode()); err != nil {
+		return fmt.Errorf("failed to set permissions: %w", err)
+	}
+
+	return nil
+}
+
+// BandwidthLimiter limits the bandwidth usage
+type BandwidthLimiter struct {
+	bytesPerSecond int64
+	lastUpdate     time.Time
+	bytesThisSec   int64
+	mu             sync.Mutex
+}
+
+// NewBandwidthLimiter creates a new bandwidth limiter
+func NewBandwidthLimiter(bytesPerSecond int64) *BandwidthLimiter {
+	return &BandwidthLimiter{
+		bytesPerSecond: bytesPerSecond,
+		lastUpdate:     time.Now(),
+	}
+}
+
+// Wait waits if necessary to respect bandwidth limit
+func (bl *BandwidthLimiter) Wait(bytes int64) {
+	bl.mu.Lock()
+	defer bl.mu.Unlock()
+
+	now := time.Now()
+	elapsed := now.Sub(bl.lastUpdate)
+
+	// Reset counter every second
+	if elapsed >= time.Second {
+		bl.bytesThisSec = 0
+		bl.lastUpdate = now
+	}
+
+	bl.bytesThisSec += bytes
+
+	// If exceeded limit, sleep
+	if bl.bytesThisSec > bl.bytesPerSecond {
+		sleepDuration := time.Second - elapsed
+		if sleepDuration > 0 {
+			time.Sleep(sleepDuration)
+		}
+		bl.bytesThisSec = 0
+		bl.lastUpdate = time.Now()
+	}
+}

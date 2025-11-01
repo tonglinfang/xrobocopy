@@ -1,0 +1,221 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// stringSlice is a custom type for handling multiple flag values
+type stringSlice []string
+
+func (s *stringSlice) String() string {
+	return strings.Join(*s, ",")
+}
+
+func (s *stringSlice) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+// ParseFlags parses command line flags and returns a Config
+func ParseFlags() (*Config, error) {
+	config := DefaultConfig()
+
+	// Required parameters
+	flag.StringVar(&config.Source, "source", "", "Source directory or file path (required)")
+	flag.StringVar(&config.Dest, "dest", "", "Destination directory path (required)")
+
+	// Performance parameters
+	flag.IntVar(&config.Workers, "workers", config.Workers, "Number of parallel workers")
+	var chunkSizeStr string
+	flag.StringVar(&chunkSizeStr, "chunk-size", "8MB", "Chunk size for file splitting (e.g., 8MB, 16MB)")
+
+	// Resume parameters
+	flag.StringVar(&config.ResumeDB, "resume-db", config.ResumeDB, "Path to resume database file")
+	flag.BoolVar(&config.ResumeReset, "resume-reset", false, "Reset resume state and exit")
+
+	// Filter parameters
+	var include, exclude stringSlice
+	flag.Var(&include, "include", "Include file pattern (can specify multiple times)")
+	flag.Var(&exclude, "exclude", "Exclude file pattern (can specify multiple times)")
+
+	// Retry parameters
+	flag.IntVar(&config.Retry, "retry", config.Retry, "Number of retry attempts on failure")
+	var retryIntervalStr string
+	flag.StringVar(&retryIntervalStr, "retry-interval", "2s", "Initial retry interval (e.g., 2s, 5s)")
+	var retryBackoffMaxStr string
+	flag.StringVar(&retryBackoffMaxStr, "retry-backoff-max", "30s", "Maximum retry backoff duration")
+
+	// Network parameters
+	var bandwidthLimitStr string
+	flag.StringVar(&bandwidthLimitStr, "bandwidth-limit", "", "Bandwidth limit (e.g., 100MB, 1GB)")
+	var secureChannelStr string
+	flag.StringVar(&secureChannelStr, "secure-channel", "none", "Secure channel type: none|tls|ssh")
+
+	// Verification parameters
+	var verifyStr string
+	flag.StringVar(&verifyStr, "verify", "hash", "Verification mode: none|size|hash")
+
+	// Output parameters
+	flag.BoolVar(&config.DryRun, "dry-run", false, "Show what would be copied without actually copying")
+	var logLevelStr string
+	flag.StringVar(&logLevelStr, "log-level", "info", "Log level: info|debug")
+	var progressStr string
+	flag.StringVar(&progressStr, "progress", "bar", "Progress display mode: bar|summary|quiet")
+
+	// Information flags
+	flag.BoolVar(&config.Version, "version", false, "Show version information")
+	flag.BoolVar(&config.Help, "help", false, "Show help message")
+
+	// Custom usage message
+	flag.Usage = PrintUsage
+
+	// Parse flags
+	flag.Parse()
+
+	// Parse chunk size
+	if chunkSizeStr != "" {
+		size, err := ParseSize(chunkSizeStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid chunk size: %w", err)
+		}
+		config.ChunkSize = size
+	}
+
+	// Parse retry interval
+	if retryIntervalStr != "" {
+		interval, err := time.ParseDuration(retryIntervalStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid retry interval: %w", err)
+		}
+		config.RetryInterval = interval
+	}
+
+	// Parse retry backoff max
+	if retryBackoffMaxStr != "" {
+		backoffMax, err := time.ParseDuration(retryBackoffMaxStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid retry backoff max: %w", err)
+		}
+		config.RetryBackoffMax = backoffMax
+	}
+
+	// Parse bandwidth limit
+	if bandwidthLimitStr != "" {
+		limit, err := ParseSize(bandwidthLimitStr)
+		if err != nil {
+			return nil, fmt.Errorf("invalid bandwidth limit: %w", err)
+		}
+		config.BandwidthLimit = limit
+	}
+
+	// Parse secure channel
+	config.SecureChannel = SecureChannelType(strings.ToLower(secureChannelStr))
+	if config.SecureChannel != SecureChannelNone &&
+		config.SecureChannel != SecureChannelTLS &&
+		config.SecureChannel != SecureChannelSSH {
+		return nil, fmt.Errorf("invalid secure channel type: %s", secureChannelStr)
+	}
+
+	// Parse verify mode
+	config.Verify = VerifyMode(strings.ToLower(verifyStr))
+	if config.Verify != VerifyNone &&
+		config.Verify != VerifySize &&
+		config.Verify != VerifyHash {
+		return nil, fmt.Errorf("invalid verify mode: %s", verifyStr)
+	}
+
+	// Parse log level
+	config.LogLevel = LogLevel(strings.ToLower(logLevelStr))
+	if config.LogLevel != LogLevelInfo && config.LogLevel != LogLevelDebug {
+		return nil, fmt.Errorf("invalid log level: %s", logLevelStr)
+	}
+
+	// Parse progress mode
+	config.Progress = ProgressMode(strings.ToLower(progressStr))
+	if config.Progress != ProgressBar &&
+		config.Progress != ProgressSummary &&
+		config.Progress != ProgressQuiet {
+		return nil, fmt.Errorf("invalid progress mode: %s", progressStr)
+	}
+
+	// Set include/exclude patterns
+	config.Include = include
+	config.Exclude = exclude
+
+	return config, nil
+}
+
+// PrintUsage prints the usage information
+func PrintUsage() {
+	fmt.Fprintf(os.Stderr, `%s - High-performance file copy tool with resume capability
+
+Usage: %s [options]
+
+Required Options:
+  --source <path>           Source directory or file path
+  --dest <path>             Destination directory path
+
+Performance Options:
+  --workers <N>             Number of parallel workers (default: CPU count)
+  --chunk-size <size>       Chunk size for file splitting (default: 8MB)
+                            Examples: 8MB, 16MB, 1GB
+
+Resume Options:
+  --resume-db <path>        Path to resume database file (default: .xrobocopy/state.db)
+  --resume-reset            Reset resume state and exit
+
+Filter Options:
+  --include <pattern>       Include file pattern (can specify multiple times)
+                            Examples: *.mp4, *.jpg
+  --exclude <pattern>       Exclude file pattern (can specify multiple times)
+                            Examples: *.tmp, *.bak
+
+Retry Options:
+  --retry <N>               Number of retry attempts on failure (default: 3)
+  --retry-interval <dur>    Initial retry interval (default: 2s)
+                            Examples: 2s, 5s, 100ms
+  --retry-backoff-max <dur> Maximum retry backoff duration (default: 30s)
+
+Network Options:
+  --bandwidth-limit <size>  Bandwidth limit per second
+                            Examples: 100MB, 1GB
+  --secure-channel <type>   Secure channel type: none|tls|ssh (default: none)
+
+Verification Options:
+  --verify <mode>           Verification mode: none|size|hash (default: hash)
+                            none - No verification
+                            size - Verify file size only
+                            hash - Verify with hash (most secure)
+
+Output Options:
+  --dry-run                 Show what would be copied without actually copying
+  --log-level <level>       Log level: info|debug (default: info)
+  --progress <mode>         Progress display mode: bar|summary|quiet (default: bar)
+
+Information Options:
+  --version                 Show version information
+  --help                    Show this help message
+
+Examples:
+  # Basic copy
+  %s --source ./src --dest ./dst
+
+  # Copy with 8 workers and 16MB chunks
+  %s --source ./src --dest ./dst --workers 8 --chunk-size 16MB
+
+  # Copy with filters
+  %s --source ./src --dest ./dst --include "*.mp4" --exclude "*.tmp"
+
+  # Resume interrupted copy
+  %s --source ./src --dest ./dst --resume-db ./state.db
+
+  # Dry run to preview
+  %s --source ./src --dest ./dst --dry-run
+
+For more information, visit: https://github.com/yourusername/xrobocopy
+`, AppName, AppName, AppName, AppName, AppName, AppName, AppName)
+}
