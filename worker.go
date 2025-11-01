@@ -178,6 +178,7 @@ func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- 
 				wp.workerCountLock.Unlock()
 
 				wp.scaler.SetCurrentWorkers(targetWorkers)
+				wp.reporter.SetWorkerCount(targetWorkers)
 
 			} else if targetWorkers < currentWorkers {
 				// Scale down - signal workers to stop (they will stop after finishing current task)
@@ -203,6 +204,7 @@ func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- 
 				wp.workerCountLock.Unlock()
 
 				wp.scaler.SetCurrentWorkers(targetWorkers)
+				wp.reporter.SetWorkerCount(targetWorkers)
 			}
 
 		case <-done:
