@@ -2,9 +2,12 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/term"
 )
 
 // Reporter tracks and reports progress of file copy operations
@@ -44,6 +47,7 @@ type Reporter struct {
 
 	// Progress tracking to reduce log spam
 	lastReportedProgress float64
+	lastReportedStage    string
 
 	mu sync.Mutex
 }
@@ -342,6 +346,25 @@ func (r *Reporter) printProgressBarLocked() {
 		stageCounts[info.Stage]++
 	}
 	stageStatus := r.formatStageStatus(stageCounts, sizeProgress)
+
+	// Detect if output is a TTY (terminal) or redirected to file
+	isTTY := term.IsTerminal(int(os.Stdout.Fd()))
+
+	// Only update if stage status changed or progress changed significantly
+	// This reduces log spam when output is redirected (where \r doesn't work)
+	progressChanged := sizeProgress - r.lastReportedProgress >= 1.0
+	stageChanged := stageStatus != r.lastReportedStage
+
+	// In non-TTY mode (redirected output), only update when something significant changed
+	// In TTY mode, always update for smooth progress bar animation
+	if !isTTY {
+		// Skip update if nothing significant changed (unless we're at completion)
+		if !progressChanged && !stageChanged && sizeProgress < 100.0 {
+			return
+		}
+		r.lastReportedProgress = sizeProgress
+		r.lastReportedStage = stageStatus
+	}
 
 	// Calculate speed and time
 	elapsed := time.Since(r.startTime)
