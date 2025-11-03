@@ -293,13 +293,13 @@ func (p *Planner) shouldSkipFile(destPath string, sourceInfo os.FileInfo) bool {
 	return false
 }
 
-// GetTotalSize calculates the total size of all tasks
+// GetTotalSize calculates the total size of all files in tasks
+// This returns the actual file sizes, not the remaining chunk sizes,
+// to ensure correct progress calculation during resume operations
 func GetTotalSize(tasks []*FileTask) int64 {
 	var total int64
 	for _, task := range tasks {
-		for _, chunk := range task.Chunks {
-			total += chunk.Size
-		}
+		total += task.Size
 	}
 	return total
 }
