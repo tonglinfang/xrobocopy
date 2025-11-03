@@ -42,6 +42,9 @@ type Reporter struct {
 	currentWorkers  int
 	isAdaptiveMode  bool
 
+	// Progress tracking to reduce log spam
+	lastReportedProgress float64
+
 	mu sync.Mutex
 }
 
@@ -110,8 +113,9 @@ func (r *Reporter) FileStart(task *FileTask, workerID int) {
 		Stage:        stageCopying,
 	}
 
-	if r.config.Progress == ProgressSummary {
-		r.logger.Info("Worker %d started: %s (%s)", workerID, task.RelativePath, FormatSize(task.Size))
+	// Only log file start in debug mode to reduce log spam
+	if r.config.LogLevel == LogLevelDebug {
+		r.logger.Debug("Worker %d started: %s (%s)", workerID, task.RelativePath, FormatSize(task.Size))
 	}
 }
 
@@ -269,14 +273,24 @@ func (r *Reporter) PrintDryRun(tasks []*FileTask) {
 	}
 }
 
-// printProgress prints current progress
+// printProgress prints current progress (only when progress changes significantly)
 func (r *Reporter) printProgress() {
 	if r.config.Progress == ProgressQuiet {
 		return
 	}
 
+	if r.totalFiles == 0 {
+		return
+	}
+
 	progress := float64(r.completedFiles) / float64(r.totalFiles) * 100
-	r.logger.Info("Progress: %.1f%% (%d/%d files)", progress, r.completedFiles, r.totalFiles)
+
+	// Only print if progress increased by at least 1% or if completed
+	progressDiff := progress - r.lastReportedProgress
+	if progressDiff >= 1.0 || r.completedFiles == r.totalFiles {
+		r.logger.Info("Progress: %.1f%% (%d/%d files)", progress, r.completedFiles, r.totalFiles)
+		r.lastReportedProgress = progress
+	}
 }
 
 // progressUpdater updates progress bar in real-time
