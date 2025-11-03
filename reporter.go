@@ -17,6 +17,7 @@ type Reporter struct {
 	totalSize          int64
 	totalChunks        int
 	processedSize      int64
+	initialProcessedSize int64  // Track initial processed size for accurate speed calculation
 	completedFiles     int
 	failedFiles        int
 	skippedFiles       int
@@ -76,6 +77,7 @@ func (r *Reporter) Start(tasks []*FileTask) {
 	r.totalFiles = len(tasks)
 	r.totalSize = GetTotalSize(tasks)
 	r.processedSize = r.calculateInitialProcessedSize(tasks)
+	r.initialProcessedSize = r.processedSize  // Save initial processed size for speed calculation
 	r.totalChunks = GetTotalChunks(tasks)
 	r.startTime = time.Now()
 	r.currentWorkers = r.config.Workers
@@ -225,7 +227,12 @@ func (r *Reporter) PrintSummary() {
 	defer r.mu.Unlock()
 
 	duration := r.endTime.Sub(r.startTime)
-	avgSpeed := float64(r.processedSize) / duration.Seconds()
+	// Only count newly transferred bytes for average speed calculation
+	actualTransferred := r.processedSize - r.initialProcessedSize
+	if actualTransferred < 0 {
+		actualTransferred = 0
+	}
+	avgSpeed := float64(actualTransferred) / duration.Seconds()
 
 	r.logger.Info("\n=== Copy Operation Summary ===")
 	r.logger.Info("Duration: %s", formatDuration(duration))
@@ -326,7 +333,12 @@ func (r *Reporter) printProgressBarLocked() {
 	elapsed := time.Since(r.startTime)
 	speed := float64(0)
 	if elapsed.Seconds() > 0 {
-		speed = float64(r.processedSize) / elapsed.Seconds()
+		// Only count newly transferred bytes (exclude initial resumed bytes)
+		actualTransferred := r.processedSize - r.initialProcessedSize
+		if actualTransferred < 0 {
+			actualTransferred = 0
+		}
+		speed = float64(actualTransferred) / elapsed.Seconds()
 	}
 
 	if speed > 0 {
@@ -418,7 +430,12 @@ func (r *Reporter) GetStats() map[string]interface{} {
 	defer r.mu.Unlock()
 
 	elapsed := time.Since(r.startTime)
-	speed := float64(r.processedSize) / elapsed.Seconds()
+	// Only count newly transferred bytes for speed calculation
+	actualTransferred := r.processedSize - r.initialProcessedSize
+	if actualTransferred < 0 {
+		actualTransferred = 0
+	}
+	speed := float64(actualTransferred) / elapsed.Seconds()
 
 	// Get active files list
 	activeFilesList := make([]string, 0, len(r.activeFiles))
