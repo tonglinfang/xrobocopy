@@ -2,9 +2,12 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/term"
 )
 
 // Reporter tracks and reports progress of file copy operations
@@ -41,6 +44,10 @@ type Reporter struct {
 	// Worker count tracking (for adaptive mode)
 	currentWorkers  int
 	isAdaptiveMode  bool
+
+	// Progress tracking to reduce log spam
+	lastReportedProgress float64
+	lastReportedStage    string
 
 	mu sync.Mutex
 }
@@ -110,8 +117,9 @@ func (r *Reporter) FileStart(task *FileTask, workerID int) {
 		Stage:        stageCopying,
 	}
 
-	if r.config.Progress == ProgressSummary {
-		r.logger.Info("Worker %d started: %s (%s)", workerID, task.RelativePath, FormatSize(task.Size))
+	// Only log file start in debug mode to reduce log spam
+	if r.config.LogLevel == LogLevelDebug {
+		r.logger.Debug("Worker %d started: %s (%s)", workerID, task.RelativePath, FormatSize(task.Size))
 	}
 }
 
@@ -269,14 +277,24 @@ func (r *Reporter) PrintDryRun(tasks []*FileTask) {
 	}
 }
 
-// printProgress prints current progress
+// printProgress prints current progress (only when progress changes significantly)
 func (r *Reporter) printProgress() {
 	if r.config.Progress == ProgressQuiet {
 		return
 	}
 
+	if r.totalFiles == 0 {
+		return
+	}
+
 	progress := float64(r.completedFiles) / float64(r.totalFiles) * 100
-	r.logger.Info("Progress: %.1f%% (%d/%d files)", progress, r.completedFiles, r.totalFiles)
+
+	// Only print if progress increased by at least 1% or if completed
+	progressDiff := progress - r.lastReportedProgress
+	if progressDiff >= 1.0 || r.completedFiles == r.totalFiles {
+		r.logger.Info("Progress: %.1f%% (%d/%d files)", progress, r.completedFiles, r.totalFiles)
+		r.lastReportedProgress = progress
+	}
 }
 
 // progressUpdater updates progress bar in real-time
@@ -328,6 +346,25 @@ func (r *Reporter) printProgressBarLocked() {
 		stageCounts[info.Stage]++
 	}
 	stageStatus := r.formatStageStatus(stageCounts, sizeProgress)
+
+	// Detect if output is a TTY (terminal) or redirected to file
+	isTTY := term.IsTerminal(int(os.Stdout.Fd()))
+
+	// Only update if stage status changed or progress changed significantly
+	// This reduces log spam when output is redirected (where \r doesn't work)
+	progressChanged := sizeProgress - r.lastReportedProgress >= 1.0
+	stageChanged := stageStatus != r.lastReportedStage
+
+	// In non-TTY mode (redirected output), only update when something significant changed
+	// In TTY mode, always update for smooth progress bar animation
+	if !isTTY {
+		// Skip update if nothing significant changed (unless we're at completion)
+		if !progressChanged && !stageChanged && sizeProgress < 100.0 {
+			return
+		}
+		r.lastReportedProgress = sizeProgress
+		r.lastReportedStage = stageStatus
+	}
 
 	// Calculate speed and time
 	elapsed := time.Since(r.startTime)
