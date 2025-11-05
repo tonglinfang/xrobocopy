@@ -358,8 +358,8 @@ func (r *Reporter) printProgressBarLocked() {
 	// In non-TTY mode (redirected output), only update when something significant changed
 	// In TTY mode, always update for smooth progress bar animation
 	if !isTTY {
-		// Skip update if nothing significant changed (unless we're at completion)
-		if !progressChanged && !stageChanged && sizeProgress < 100.0 {
+		// Skip update if nothing significant changed
+		if !progressChanged && !stageChanged {
 			return
 		}
 		r.lastReportedProgress = sizeProgress
