@@ -100,6 +100,8 @@ func (r *Reporter) Start(tasks []*FileTask) {
 	// Enable progress bar mode in logger to suppress console logs
 	if r.config.Progress == ProgressBar {
 		r.logger.SetProgressBarMode(true)
+		// Output initial progress bar immediately to establish baseline for \r updates
+		r.printProgressBar()
 		go r.progressUpdater()
 	}
 }
@@ -351,7 +353,12 @@ func (r *Reporter) printProgressBarLocked() {
 
 	// Only update if stage status changed or progress changed significantly
 	// This reduces log spam when output is redirected (where \r doesn't work)
-	progressChanged := sizeProgress - r.lastReportedProgress >= 1.0
+	// In non-TTY mode, require larger progress change (10% instead of 1%)
+	progressThreshold := 1.0
+	if !isTTY {
+		progressThreshold = 10.0 // Require 10% change in non-TTY mode to reduce output lines
+	}
+	progressChanged := sizeProgress - r.lastReportedProgress >= progressThreshold
 	stageChanged := stageStatus != r.lastReportedStage
 
 	// In non-TTY mode (redirected output), only update when something significant changed
@@ -443,7 +450,20 @@ func (r *Reporter) printProgressBarLocked() {
 	}
 
 	// Print single-line progress similar to native Robocopy
-	fmt.Printf("\r%s%s", progressLine, padding)
+	// TTY mode: Use \r to overwrite same line (except first output which starts on new line)
+	// Non-TTY mode: Use \n for each update to avoid garbled output
+	if isTTY {
+		// First output: don't use \r, start on new line after info messages
+		// Subsequent updates: use \r to overwrite the same line
+		if r.lastProgressLineLen == 0 {
+			fmt.Printf("%s%s", progressLine, padding)
+		} else {
+			fmt.Printf("\r%s%s", progressLine, padding)
+		}
+	} else {
+		// Non-TTY mode (redirected output): always use newline
+		fmt.Printf("%s%s\n", progressLine, padding)
+	}
 	r.lastProgressLineLen = len(progressLine)
 }
 
