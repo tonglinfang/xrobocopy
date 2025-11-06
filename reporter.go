@@ -100,6 +100,8 @@ func (r *Reporter) Start(tasks []*FileTask) {
 	// Enable progress bar mode in logger to suppress console logs
 	if r.config.Progress == ProgressBar {
 		r.logger.SetProgressBarMode(true)
+		// Output initial progress bar immediately to establish baseline for \r updates
+		r.printProgressBar()
 		go r.progressUpdater()
 	}
 }
