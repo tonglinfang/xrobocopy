@@ -191,9 +191,8 @@ func (r *Reporter) AddProcessedBytes(bytes int64) {
 		r.processedSize = r.totalSize
 	}
 
-	if r.config.Progress == ProgressBar {
-		r.printProgressBarLocked()
-	}
+	// Progress bar updates are handled by progressUpdater() goroutine
+	// which updates every 500ms to avoid excessive output at the start
 }
 
 // UpdateFileStage sets the current processing stage for an active file
