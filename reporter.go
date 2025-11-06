@@ -303,10 +303,38 @@ func (r *Reporter) progressUpdater() {
 	ticker := time.NewTicker(500 * time.Millisecond) // Update every 500ms
 	defer ticker.Stop()
 
+	// Track if we've reached completion to reduce update frequency
+	reachedCompletion := false
+	completionUpdateCounter := 0
+
 	for {
 		select {
 		case <-ticker.C:
-			r.printProgressBar()
+			// Check if we've reached 100%
+			r.mu.Lock()
+			isComplete := r.totalSize > 0 && float64(r.processedSize)/float64(r.totalSize)*100 >= 99.9
+			r.mu.Unlock()
+
+			if isComplete {
+				if !reachedCompletion {
+					// First time reaching 100%, always update
+					r.printProgressBar()
+					reachedCompletion = true
+					completionUpdateCounter = 0
+				} else {
+					// Already at 100%, reduce update frequency dramatically
+					// Only update every 10th tick (5 seconds) to show finishing stages
+					completionUpdateCounter++
+					if completionUpdateCounter >= 10 {
+						r.printProgressBar()
+						completionUpdateCounter = 0
+					}
+				}
+			} else {
+				// Normal progress updates
+				r.printProgressBar()
+				reachedCompletion = false
+			}
 		case <-r.stopProgress:
 			r.printProgressBar() // Final update
 			return
@@ -333,8 +361,12 @@ func (r *Reporter) printProgressBarLocked() {
 		sizeProgress = float64(r.processedSize) / float64(r.totalSize) * 100
 	}
 
-	// Create progress bar (use size progress as it's more accurate)
-	barWidth := 40
+	// Detect if output is a TTY (terminal) or redirected to file
+	isTTY := term.IsTerminal(int(os.Stdout.Fd()))
+
+	// Use compact progress bar (20 chars) to ensure single-line display
+	// This guarantees the entire progress line fits in 100 chars
+	barWidth := 20
 	filledWidth := int(sizeProgress / 100 * float64(barWidth))
 	if filledWidth > barWidth {
 		filledWidth = barWidth
@@ -347,9 +379,6 @@ func (r *Reporter) printProgressBarLocked() {
 		stageCounts[info.Stage]++
 	}
 	stageStatus := r.formatStageStatus(stageCounts, sizeProgress)
-
-	// Detect if output is a TTY (terminal) or redirected to file
-	isTTY := term.IsTerminal(int(os.Stdout.Fd()))
 
 	// Only update if stage status changed or progress changed significantly
 	// This reduces log spam when output is redirected (where \r doesn't work)
@@ -364,6 +393,12 @@ func (r *Reporter) printProgressBarLocked() {
 	// In non-TTY mode (redirected output), only update when something significant changed
 	// In TTY mode, always update for smooth progress bar animation
 	if !isTTY {
+		// When progress reaches 100%, stop updating to prevent spam (final update will be done in Complete())
+		// Only exception: if this is the first time reaching 100%
+		if sizeProgress >= 99.9 && r.lastReportedProgress >= 99.9 {
+			return
+		}
+
 		// Skip update if nothing significant changed
 		if !progressChanged && !stageChanged {
 			return
@@ -398,8 +433,8 @@ func (r *Reporter) printProgressBarLocked() {
 		displaySpeed = speed
 	}
 
-	// Calculate ETA
-	eta := "calculating..."
+	// Calculate ETA - use compact format
+	eta := "calc..."
 	if displaySpeed > 0 && r.processedSize > 0 && elapsed > 2*time.Second {
 		remainingBytes := r.totalSize - r.processedSize
 		if remainingBytes < 0 {
@@ -408,16 +443,17 @@ func (r *Reporter) printProgressBarLocked() {
 		remainingSeconds := float64(remainingBytes) / displaySpeed
 		if remainingSeconds >= 0 {
 			etaDuration := time.Duration(remainingSeconds * float64(time.Second))
-			eta = formatDuration(etaDuration)
+			eta = formatDurationCompact(etaDuration)
 		}
 	}
 
-	// Build progress line
+	// Build compact progress line (target: <100 chars for 80-column terminals)
+	// Format: [████████████████████] 45.94% 36.88/80.29GB 213MB/s W:27 ETA:3m28s
 	var progressLine string
 	if r.isAdaptiveMode {
-		// In adaptive mode, show worker count before ETA
+		// Adaptive mode with worker count
 		progressLine = fmt.Sprintf(
-			"[%s] %6.2f%% | %s/%s | %s/s | Workers: %d | ETA %s",
+			"[%s] %5.1f%% %s/%s %s/s W:%d ETA:%s",
 			bar,
 			sizeProgress,
 			FormatSize(r.processedSize),
@@ -427,9 +463,9 @@ func (r *Reporter) printProgressBarLocked() {
 			eta,
 		)
 	} else {
-		// Non-adaptive mode, don't show worker count
+		// Non-adaptive mode without worker count
 		progressLine = fmt.Sprintf(
-			"[%s] %6.2f%% | %s/%s | %s/s | ETA %s",
+			"[%s] %5.1f%% %s/%s %s/s ETA:%s",
 			bar,
 			sizeProgress,
 			FormatSize(r.processedSize),
@@ -439,43 +475,43 @@ func (r *Reporter) printProgressBarLocked() {
 		)
 	}
 
+	// Add stage status if present (only for finishing stages)
 	if stageStatus != "" {
-		progressLine += " | " + stageStatus
+		progressLine += " " + stageStatus
 	}
 
 	// Ensure we overwrite any longer previous line to avoid visual artifacts
-	padding := ""
-	if r.lastProgressLineLen > len(progressLine) {
-		padding = strings.Repeat(" ", r.lastProgressLineLen-len(progressLine))
+	currentLen := len(progressLine)
+	if r.lastProgressLineLen > currentLen {
+		padding := strings.Repeat(" ", r.lastProgressLineLen-currentLen)
+		progressLine = progressLine + padding
 	}
 
 	// Print single-line progress similar to native Robocopy
-	// TTY mode: Use \r to overwrite same line (except first output which starts on new line)
+	// TTY mode: Use \r to overwrite same line
 	// Non-TTY mode: Use \n for each update to avoid garbled output
 	if isTTY {
-		// First output: don't use \r, start on new line after info messages
-		// Subsequent updates: use \r to overwrite the same line
-		if r.lastProgressLineLen == 0 {
-			fmt.Printf("%s%s", progressLine, padding)
-		} else {
-			fmt.Printf("\r%s%s", progressLine, padding)
-		}
+		// Use \r to move to beginning of line and overwrite
+		fmt.Printf("\r%s", progressLine)
+		// Flush stdout to ensure immediate display
+		os.Stdout.Sync()
 	} else {
 		// Non-TTY mode (redirected output): always use newline
-		fmt.Printf("%s%s\n", progressLine, padding)
+		fmt.Printf("%s\n", progressLine)
 	}
-	r.lastProgressLineLen = len(progressLine)
+	r.lastProgressLineLen = currentLen
 }
 
 func (r *Reporter) formatStageStatus(stageCounts map[string]int, sizeProgress float64) string {
+	// Use compact format to save space
 	if count := stageCounts[stageVerifying]; count > 0 {
-		return fmt.Sprintf("Finishing: verifying %d file(s)", count)
+		return fmt.Sprintf("[verify:%d]", count)
 	}
 	if count := stageCounts[stageMetadata]; count > 0 {
-		return fmt.Sprintf("Finishing: finalizing %d file(s)", count)
+		return fmt.Sprintf("[final:%d]", count)
 	}
 	if count := stageCounts[stageSyncing]; count > 0 && sizeProgress >= 90 {
-		return fmt.Sprintf("Finishing: syncing %d file(s)", count)
+		return fmt.Sprintf("[sync:%d]", count)
 	}
 	return ""
 }
@@ -525,6 +561,21 @@ func formatDuration(d time.Duration) string {
 	}
 	if minutes > 0 {
 		return fmt.Sprintf("%dm %ds", minutes, seconds)
+	}
+	return fmt.Sprintf("%ds", seconds)
+}
+
+// formatDurationCompact formats a duration into compact string (e.g., "3m28s" or "1h5m")
+func formatDurationCompact(d time.Duration) string {
+	hours := int(d.Hours())
+	minutes := int(d.Minutes()) % 60
+	seconds := int(d.Seconds()) % 60
+
+	if hours > 0 {
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	}
+	if minutes > 0 {
+		return fmt.Sprintf("%dm%ds", minutes, seconds)
 	}
 	return fmt.Sprintf("%ds", seconds)
 }
