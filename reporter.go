@@ -49,6 +49,12 @@ type Reporter struct {
 	lastReportedProgress float64
 	lastReportedStage    string
 
+	// Verification progress tracking
+	verifyingCount    int // Current number of files in verification stage
+	verifiedCount     int // Total verified files count
+	finalizingCount   int // Current number of files in metadata finalization stage
+	finalizedCount    int // Total finalized files count
+
 	mu sync.Mutex
 }
 
@@ -130,6 +136,17 @@ func (r *Reporter) FileComplete(task *FileTask) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
+	// Before removing, update stage counters if file is in a finishing stage
+	if info, ok := r.activeFiles[task.RelativePath]; ok {
+		if info.Stage == stageVerifying {
+			r.verifyingCount--
+			r.verifiedCount++
+		} else if info.Stage == stageMetadata {
+			r.finalizingCount--
+			r.finalizedCount++
+		}
+	}
+
 	// Remove from active files
 	delete(r.activeFiles, task.RelativePath)
 
@@ -144,6 +161,17 @@ func (r *Reporter) FileComplete(task *FileTask) {
 func (r *Reporter) FileFailed(task *FileTask, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+
+	// Before removing, update stage counters if file is in a finishing stage
+	if info, ok := r.activeFiles[task.RelativePath]; ok {
+		if info.Stage == stageVerifying {
+			r.verifyingCount--
+			// Don't increment verifiedCount for failed files
+		} else if info.Stage == stageMetadata {
+			r.finalizingCount--
+			// Don't increment finalizedCount for failed files
+		}
+	}
 
 	// Remove from active files
 	delete(r.activeFiles, task.RelativePath)
@@ -203,6 +231,25 @@ func (r *Reporter) UpdateFileStage(task *FileTask, stage string) {
 	defer r.mu.Unlock()
 
 	if info, ok := r.activeFiles[task.RelativePath]; ok {
+		oldStage := info.Stage
+
+		// Update stage-specific counters when transitioning between stages
+		// Decrement old stage counter
+		if oldStage == stageVerifying {
+			r.verifyingCount--
+			r.verifiedCount++
+		} else if oldStage == stageMetadata {
+			r.finalizingCount--
+			r.finalizedCount++
+		}
+
+		// Increment new stage counter
+		if stage == stageVerifying {
+			r.verifyingCount++
+		} else if stage == stageMetadata {
+			r.finalizingCount++
+		}
+
 		info.Stage = stage
 	}
 }
@@ -503,12 +550,15 @@ func (r *Reporter) printProgressBarLocked() {
 }
 
 func (r *Reporter) formatStageStatus(stageCounts map[string]int, sizeProgress float64) string {
-	// Use compact format to save space
+	// Show detailed progress for finishing stages
+	// Format: [verify:6/10] means 5 verified + 1 verifying out of 10 total files
 	if count := stageCounts[stageVerifying]; count > 0 {
-		return fmt.Sprintf("[verify:%d]", count)
+		current := r.verifiedCount + r.verifyingCount
+		return fmt.Sprintf("[verify:%d/%d]", current, r.totalFiles)
 	}
 	if count := stageCounts[stageMetadata]; count > 0 {
-		return fmt.Sprintf("[final:%d]", count)
+		current := r.finalizedCount + r.finalizingCount
+		return fmt.Sprintf("[final:%d/%d]", current, r.totalFiles)
 	}
 	if count := stageCounts[stageSyncing]; count > 0 && sizeProgress >= 90 {
 		return fmt.Sprintf("[sync:%d]", count)
