@@ -133,7 +133,7 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 	destPath := filepath.Join(p.config.Dest, relativePath)
 
 	// Check if resume is needed before deciding to skip
-	isResume := p.resumeStore.NeedsResume(relativePath, info.Size(), info.ModTime())
+	isResume := p.resumeStore.NeedsResume(relativePath, info.Size(), info.ModTime(), p.config.ChunkSize)
 
 	// Check if file needs to be copied
 	if !isResume && p.shouldSkipFile(destPath, info) {
@@ -152,16 +152,28 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 
 	// Calculate chunks
 	if isResume {
-		// Get incomplete chunks from resume store
-		incompleteChunks, err := p.resumeStore.GetIncompleteChunks(relativePath)
-		if err != nil {
-			p.logger.Debug("Failed to get incomplete chunks for %s, will copy all: %v", relativePath, err)
+		// Verify destination file integrity before resuming
+		if !p.verifyDestinationFile(destPath, info.Size()) {
+			p.logger.Debug("Destination file integrity check failed for %s, will restart copy", relativePath)
+			// Reset resume state and do full copy
+			p.resumeStore.DeleteFileState(relativePath)
+			isResume = false
+			task.IsResume = false
 			task.Chunks = p.calculateAllChunks(info.Size())
 		} else {
-			task.Chunks = p.calculateSpecificChunks(info.Size(), incompleteChunks)
-			p.logger.Debug("Resume copy for %s: %d chunks remaining", relativePath, len(task.Chunks))
+			// Get incomplete chunks from resume store
+			incompleteChunks, err := p.resumeStore.GetIncompleteChunks(relativePath)
+			if err != nil {
+				p.logger.Debug("Failed to get incomplete chunks for %s, will copy all: %v", relativePath, err)
+				task.Chunks = p.calculateAllChunks(info.Size())
+			} else {
+				task.Chunks = p.calculateSpecificChunks(info.Size(), incompleteChunks)
+				p.logger.Debug("Resume copy for %s: %d chunks remaining", relativePath, len(task.Chunks))
+			}
 		}
-	} else {
+	}
+
+	if !isResume {
 		// Calculate all chunks
 		task.Chunks = p.calculateAllChunks(info.Size())
 
@@ -176,7 +188,7 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 			ChunkSize:       p.config.ChunkSize,
 		}
 		if err := p.resumeStore.SetFileState(state); err != nil {
-			p.logger.Error("Failed to initialize resume state for %s: %v", relativePath, err)
+			return nil, fmt.Errorf("failed to initialize resume state: %w", err)
 		}
 	}
 
@@ -270,6 +282,24 @@ func (p *Planner) shouldIncludeFile(relativePath string) bool {
 	}
 
 	return false
+}
+
+// verifyDestinationFile checks if the destination file exists and has the correct size
+func (p *Planner) verifyDestinationFile(destPath string, expectedSize int64) bool {
+	destInfo, err := os.Stat(destPath)
+	if err != nil {
+		// Destination doesn't exist or can't be accessed
+		p.logger.Debug("Destination file not accessible: %v", err)
+		return false
+	}
+
+	// Verify size matches
+	if destInfo.Size() != expectedSize {
+		p.logger.Debug("Destination file size mismatch: expected %d, got %d", expectedSize, destInfo.Size())
+		return false
+	}
+
+	return true
 }
 
 // shouldSkipFile checks if a file should be skipped (already up-to-date)

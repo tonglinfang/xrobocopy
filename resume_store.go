@@ -232,17 +232,22 @@ func (rs *ResumeStore) GetIncompleteChunks(relativePath string) ([]int, error) {
 	return incomplete, nil
 }
 
-// NeedsResume checks if a file needs to be resumed based on size and modTime
-func (rs *ResumeStore) NeedsResume(relativePath string, size int64, modTime time.Time) bool {
+// NeedsResume checks if a file needs to be resumed based on size, modTime, and chunkSize
+func (rs *ResumeStore) NeedsResume(relativePath string, size int64, modTime time.Time, chunkSize int64) bool {
 	state, err := rs.GetFileState(relativePath)
 	if err != nil {
 		// No existing state, need full copy
 		return false
 	}
 
-	// If size or modification time changed, reset and do full copy
-	if state.Size != size || !state.ModTime.Equal(modTime) {
-		rs.logger.Debug("File changed, will reset resume state: %s", relativePath)
+	// If size, modification time, or chunk size changed, reset and do full copy
+	if state.Size != size || !state.ModTime.Equal(modTime) || state.ChunkSize != chunkSize {
+		if state.ChunkSize != chunkSize {
+			rs.logger.Debug("ChunkSize changed (%d -> %d), will reset resume state: %s",
+				state.ChunkSize, chunkSize, relativePath)
+		} else {
+			rs.logger.Debug("File changed, will reset resume state: %s", relativePath)
+		}
 		rs.DeleteFileState(relativePath)
 		return false
 	}

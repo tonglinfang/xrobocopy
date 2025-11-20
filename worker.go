@@ -25,6 +25,9 @@ type WorkerPool struct {
 	// Bandwidth limiter
 	bandwidthLimiter *BandwidthLimiter
 
+	// File lock manager
+	fileLockManager *FileLockManager
+
 	// Buffer pool for efficient memory reuse
 	bufferPool *sync.Pool
 
@@ -50,6 +53,9 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 		workerCount:     config.Workers,
 		workerStopChans: make([]chan struct{}, 0),
 	}
+
+	// Initialize file lock manager
+	wp.fileLockManager = NewFileLockManager(logger)
 
 	// Initialize buffer pool for efficient memory reuse
 	wp.bufferPool = &sync.Pool{
@@ -122,6 +128,9 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 			errors = append(errors, err)
 		}
 	}
+
+	// Release all file locks
+	wp.fileLockManager.UnlockAll()
 
 	wp.reporter.Complete()
 
@@ -291,6 +300,12 @@ func (wp *WorkerPool) worker(workerID int, taskChan <-chan *FileTask, errChan ch
 
 // copyFile copies a single file with chunking and retry logic
 func (wp *WorkerPool) copyFile(task *FileTask) error {
+	// Acquire file lock to prevent concurrent writes
+	if err := wp.fileLockManager.Lock(task.DestPath); err != nil {
+		return fmt.Errorf("failed to acquire file lock: %w", err)
+	}
+	defer wp.fileLockManager.Unlock(task.DestPath)
+
 	// Ensure destination directory exists
 	destDir := filepath.Dir(task.DestPath)
 	if err := os.MkdirAll(destDir, 0755); err != nil {
@@ -322,9 +337,9 @@ func (wp *WorkerPool) copyFile(task *FileTask) error {
 			return fmt.Errorf("failed to copy chunk %d: %w", chunk.Index, err)
 		}
 
-		// Update resume store
+		// Update resume store - critical operation, fail if it fails
 		if err := wp.resumeStore.UpdateChunkCompletion(task.RelativePath, chunk.Index); err != nil {
-			wp.logger.Error("Failed to update chunk completion: %v", err)
+			return fmt.Errorf("failed to update resume state for chunk %d: %w", chunk.Index, err)
 		}
 
 		wp.reporter.ChunkComplete(task, chunk)
