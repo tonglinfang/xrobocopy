@@ -25,8 +25,8 @@ type NetworkMonitor struct {
 	metrics NetworkMetrics
 
 	// Adaptive parameters
-	suggestedWorkers   int
-	suggestedChunkSize int64
+	suggestedWorkers    int
+	suggestedChunkSize  int64
 	suggestedRetryDelay time.Duration
 
 	running bool

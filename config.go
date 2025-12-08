@@ -74,9 +74,9 @@ type Config struct {
 	Exclude []string
 
 	// Retry parameters
-	Retry            int
-	RetryInterval    time.Duration
-	RetryBackoffMax  time.Duration
+	Retry           int
+	RetryInterval   time.Duration
+	RetryBackoffMax time.Duration
 
 	// Network parameters
 	BandwidthLimit int64
@@ -94,9 +94,9 @@ type Config struct {
 // DefaultConfig returns a configuration with default values
 func DefaultConfig() *Config {
 	return &Config{
-		Workers:         0, // 0 means auto-detect and enable adaptive mode
+		Workers:         0,               // 0 means auto-detect and enable adaptive mode
 		ChunkSize:       8 * 1024 * 1024, // 8 MB
-		AdaptiveMode:    true, // Enable by default, disabled when /MT is specified
+		AdaptiveMode:    true,            // Enable by default, disabled when /MT is specified
 		ResumeDB:        ".xrobocopy/state.db",
 		Retry:           3,
 		RetryInterval:   2 * time.Second,

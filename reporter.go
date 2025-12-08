@@ -16,17 +16,17 @@ type Reporter struct {
 	logger *Logger
 
 	// Statistics
-	totalFiles         int
-	totalSize          int64
-	totalChunks        int
-	processedSize      int64
-	initialProcessedSize int64  // Track initial processed size for accurate speed calculation
-	completedFiles     int
-	failedFiles        int
-	skippedFiles       int
-	completedChunks    int
-	lastProgressLineLen int
-	smoothedSpeed       float64
+	totalFiles           int
+	totalSize            int64
+	totalChunks          int
+	processedSize        int64
+	initialProcessedSize int64 // Track initial processed size for accurate speed calculation
+	completedFiles       int
+	failedFiles          int
+	skippedFiles         int
+	completedChunks      int
+	lastProgressLineLen  int
+	smoothedSpeed        float64
 
 	// Timing
 	startTime time.Time
@@ -42,18 +42,18 @@ type Reporter struct {
 	stopProgress chan bool
 
 	// Worker count tracking (for adaptive mode)
-	currentWorkers  int
-	isAdaptiveMode  bool
+	currentWorkers int
+	isAdaptiveMode bool
 
 	// Progress tracking to reduce log spam
 	lastReportedProgress float64
 	lastReportedStage    string
 
 	// Verification progress tracking
-	verifyingCount    int // Current number of files in verification stage
-	verifiedCount     int // Total verified files count
-	finalizingCount   int // Current number of files in metadata finalization stage
-	finalizedCount    int // Total finalized files count
+	verifyingCount  int // Current number of files in verification stage
+	verifiedCount   int // Total verified files count
+	finalizingCount int // Current number of files in metadata finalization stage
+	finalizedCount  int // Total finalized files count
 
 	mu sync.Mutex
 }
@@ -90,7 +90,7 @@ func (r *Reporter) Start(tasks []*FileTask) {
 	r.totalFiles = len(tasks)
 	r.totalSize = GetTotalSize(tasks)
 	r.processedSize = r.calculateInitialProcessedSize(tasks)
-	r.initialProcessedSize = r.processedSize  // Save initial processed size for speed calculation
+	r.initialProcessedSize = r.processedSize // Save initial processed size for speed calculation
 	r.totalChunks = GetTotalChunks(tasks)
 	r.startTime = time.Now()
 	r.currentWorkers = r.config.Workers
@@ -272,7 +272,7 @@ func (r *Reporter) Complete() {
 	if r.config.Progress == ProgressBar {
 		r.stopProgress <- true
 		time.Sleep(100 * time.Millisecond) // Give time for final update
-		fmt.Println() // New line after progress bar
+		fmt.Println()                      // New line after progress bar
 		r.logger.SetProgressBarMode(false) // Re-enable console logging for summary
 	}
 }
@@ -311,7 +311,7 @@ func (r *Reporter) PrintSummary() {
 // PrintDryRun prints dry-run information
 func (r *Reporter) PrintDryRun(tasks []*FileTask) {
 	r.logger.Info("\n=== Dry Run - Files to be copied ===")
-	r.logger.Info(FormatTaskSummary(tasks))
+	r.logger.Info("%s", FormatTaskSummary(tasks))
 
 	if r.config.LogLevel == LogLevelDebug {
 		r.logger.Info("\n=== File List ===")
@@ -434,7 +434,7 @@ func (r *Reporter) printProgressBarLocked() {
 	if !isTTY {
 		progressThreshold = 10.0 // Require 10% change in non-TTY mode to reduce output lines
 	}
-	progressChanged := sizeProgress - r.lastReportedProgress >= progressThreshold
+	progressChanged := sizeProgress-r.lastReportedProgress >= progressThreshold
 	stageChanged := stageStatus != r.lastReportedStage
 
 	// In non-TTY mode (redirected output), only update when something significant changed

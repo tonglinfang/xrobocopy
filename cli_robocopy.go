@@ -322,7 +322,7 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 
 // PrintRobocopyUsage prints Robocopy-style usage information
 func PrintRobocopyUsage() {
-	fmt.Println(`
+	fmt.Print(`
 -------------------------------------------------------------------------------
    XROBOCOPY  ::  Robust File Copy for Windows (Go implementation)
 -------------------------------------------------------------------------------
