@@ -11,16 +11,16 @@ import (
 
 // Logger provides structured logging with different levels
 type Logger struct {
-	level             LogLevel
-	infoLog           *log.Logger  // Writes to console (and file if configured)
-	debugLog          *log.Logger  // Writes to console (and file if configured)
-	errorLog          *log.Logger  // Writes to console (and file if configured)
-	fileInfoLog       *log.Logger  // Writes to file only (nil if no file)
-	fileDebugLog      *log.Logger  // Writes to file only (nil if no file)
-	fileErrorLog      *log.Logger  // Writes to file only (nil if no file)
-	mu                sync.Mutex
-	outputFile        *os.File
-	progressBarMode   bool
+	level           LogLevel
+	infoLog         *log.Logger // Writes to console (and file if configured)
+	debugLog        *log.Logger // Writes to console (and file if configured)
+	errorLog        *log.Logger // Writes to console (and file if configured)
+	fileInfoLog     *log.Logger // Writes to file only (nil if no file)
+	fileDebugLog    *log.Logger // Writes to file only (nil if no file)
+	fileErrorLog    *log.Logger // Writes to file only (nil if no file)
+	mu              sync.Mutex
+	outputFile      *os.File
+	progressBarMode bool
 }
 
 // NewLogger creates a new logger with the specified level

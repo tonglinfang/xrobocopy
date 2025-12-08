@@ -7,13 +7,13 @@ import (
 
 // DiskIOMetrics holds disk I/O performance metrics
 type DiskIOMetrics struct {
-	ReadThroughput  int64     // Read bytes per second
-	WriteThroughput int64     // Write bytes per second
+	ReadThroughput  int64         // Read bytes per second
+	WriteThroughput int64         // Write bytes per second
 	ReadLatency     time.Duration // Average read latency
 	WriteLatency    time.Duration // Average write latency
-	IOPSRead        int64     // Read operations per second
-	IOPSWrite       int64     // Write operations per second
-	QueueDepth      int       // Current I/O queue depth
+	IOPSRead        int64         // Read operations per second
+	IOPSWrite       int64         // Write operations per second
+	QueueDepth      int           // Current I/O queue depth
 	LastUpdate      time.Time
 
 	// Counters

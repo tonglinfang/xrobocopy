@@ -8,10 +8,10 @@ import (
 
 // AdaptiveScaler manages dynamic worker scaling based on system performance
 type AdaptiveScaler struct {
-	config         *Config
-	logger         *Logger
-	netMonitor     *NetworkMonitor
-	diskMonitor    *DiskIOMonitor
+	config      *Config
+	logger      *Logger
+	netMonitor  *NetworkMonitor
+	diskMonitor *DiskIOMonitor
 
 	// Current and target worker counts
 	currentWorkers int
@@ -20,16 +20,16 @@ type AdaptiveScaler struct {
 	maxWorkers     int
 
 	// Scaling history to prevent oscillation
-	lastScaleTime  time.Time
-	scaleHistory   []int
+	lastScaleTime time.Time
+	scaleHistory  []int
 
 	// Backoff strategy for handling consecutive failures
 	consecutiveFailures int
 	backoffMultiplier   float64
 
-	running        bool
-	stopCh         chan struct{}
-	mu             sync.RWMutex
+	running bool
+	stopCh  chan struct{}
+	mu      sync.RWMutex
 }
 
 // NewAdaptiveScaler creates a new adaptive scaler
@@ -347,15 +347,15 @@ func (as *AdaptiveScaler) GetScalingStats() map[string]interface{} {
 	defer as.mu.RUnlock()
 
 	return map[string]interface{}{
-		"current_workers":       as.currentWorkers,
-		"target_workers":        as.targetWorkers,
-		"min_workers":           as.minWorkers,
-		"max_workers":           as.maxWorkers,
-		"last_scale_time":       as.lastScaleTime.Format(time.RFC3339),
-		"scale_history":         as.scaleHistory,
-		"time_since_scale":      time.Since(as.lastScaleTime).Seconds(),
-		"consecutive_failures":  as.consecutiveFailures,
-		"backoff_multiplier":    as.backoffMultiplier,
+		"current_workers":      as.currentWorkers,
+		"target_workers":       as.targetWorkers,
+		"min_workers":          as.minWorkers,
+		"max_workers":          as.maxWorkers,
+		"last_scale_time":      as.lastScaleTime.Format(time.RFC3339),
+		"scale_history":        as.scaleHistory,
+		"time_since_scale":     time.Since(as.lastScaleTime).Seconds(),
+		"consecutive_failures": as.consecutiveFailures,
+		"backoff_multiplier":   as.backoffMultiplier,
 	}
 }
 
