@@ -14,6 +14,7 @@ import (
 type Reporter struct {
 	config *Config
 	logger *Logger
+	theme  *ColorTheme // Color theme for output
 
 	// Statistics
 	totalFiles           int
@@ -79,6 +80,7 @@ func NewReporter(config *Config, logger *Logger) *Reporter {
 	return &Reporter{
 		config:       config,
 		logger:       logger,
+		theme:        DefaultTheme,
 		activeFiles:  make(map[string]*ActiveFileInfo),
 		stopProgress: make(chan bool),
 	}
@@ -127,7 +129,7 @@ func (r *Reporter) FileStart(task *FileTask, workerID int) {
 
 	// Only log file start in debug mode to reduce log spam
 	if r.config.LogLevel == LogLevelDebug {
-		r.logger.Debug("Worker %d started: %s (%s)", workerID, task.RelativePath, FormatSize(task.Size))
+		r.logger.Debug("Worker %s started: %s (%s)", r.theme.Count.Sprint(workerID), r.theme.Path.Sprint(task.RelativePath), r.theme.Size.Sprint(FormatSize(task.Size)))
 	}
 }
 
@@ -181,7 +183,7 @@ func (r *Reporter) FileFailed(task *FileTask, err error) {
 
 	// In progress bar mode, errors are logged to file only (console is suppressed by logger)
 	if r.config.Progress != ProgressQuiet {
-		r.logger.Error("Failed: %s - %v", task.RelativePath, err)
+		r.logger.Error("%s: %s - %v", r.theme.StatusFail.Sprint("Failed"), r.theme.Path.Sprint(task.RelativePath), err)
 	}
 }
 
@@ -193,7 +195,7 @@ func (r *Reporter) FileSkipped(task *FileTask) {
 	r.skippedFiles++
 
 	if r.config.LogLevel == LogLevelDebug {
-		r.logger.Debug("Skipped: %s", task.RelativePath)
+		r.logger.Debug("%s: %s", r.theme.StatusSkip.Sprint("Skipped"), r.theme.Path.Sprint(task.RelativePath))
 	}
 }
 
@@ -290,37 +292,37 @@ func (r *Reporter) PrintSummary() {
 	}
 	avgSpeed := float64(actualTransferred) / duration.Seconds()
 
-	r.logger.Info("\n=== Copy Operation Summary ===")
-	r.logger.Info("Duration: %s", formatDuration(duration))
-	r.logger.Info("Total files: %d", r.totalFiles)
-	r.logger.Info("Completed: %d", r.completedFiles)
-	r.logger.Info("Failed: %d", r.failedFiles)
-	r.logger.Info("Skipped: %d", r.skippedFiles)
-	r.logger.Info("Total size: %s", FormatSize(r.totalSize))
-	r.logger.Info("Processed: %s", FormatSize(r.processedSize))
-	r.logger.Info("Average speed: %s/s", FormatSize(int64(avgSpeed)))
+	r.logger.Info("\n%s", r.theme.Header.Sprint("=== Copy Operation Summary ==="))
+	r.logger.Info("Duration: %s", r.theme.Highlight.Sprint(formatDuration(duration)))
+	r.logger.Info("Total files: %s", r.theme.Count.Sprint(r.totalFiles))
+	r.logger.Info("Completed: %s", r.theme.StatusOK.Sprint(r.completedFiles))
+	r.logger.Info("Failed: %s", r.theme.StatusFail.Sprint(r.failedFiles))
+	r.logger.Info("Skipped: %s", r.theme.StatusSkip.Sprint(r.skippedFiles))
+	r.logger.Info("Total size: %s", r.theme.Size.Sprint(FormatSize(r.totalSize)))
+	r.logger.Info("Processed: %s", r.theme.Size.Sprint(FormatSize(r.processedSize)))
+	r.logger.Info("Average speed: %s/s", r.theme.Speed.Sprint(FormatSize(int64(avgSpeed))))
 
 	if len(r.failedFilesList) > 0 {
-		r.logger.Info("\n=== Failed Files ===")
+		r.logger.Info("\n%s", r.theme.StatusFail.Sprint("=== Failed Files ==="))
 		for _, failed := range r.failedFilesList {
-			r.logger.Info("  - %s", failed)
+			r.logger.Info("  - %s", r.theme.Path.Sprint(failed))
 		}
 	}
 }
 
 // PrintDryRun prints dry-run information
 func (r *Reporter) PrintDryRun(tasks []*FileTask) {
-	r.logger.Info("\n=== Dry Run - Files to be copied ===")
+	r.logger.Info("\n%s", r.theme.Header.Sprint("=== Dry Run - Files to be copied ==="))
 	r.logger.Info("%s", FormatTaskSummary(tasks))
 
 	if r.config.LogLevel == LogLevelDebug {
-		r.logger.Info("\n=== File List ===")
+		r.logger.Info("\n%s", r.theme.Header.Sprint("=== File List ==="))
 		for i, task := range tasks {
 			resumeTag := ""
 			if task.IsResume {
-				resumeTag = " [RESUME]"
+				resumeTag = r.theme.StatusPending.Sprint(" [RESUME]")
 			}
-			r.logger.Info("%4d. %s (%s)%s", i+1, task.RelativePath, FormatSize(task.Size), resumeTag)
+			r.logger.Info("%4d. %s (%s)%s", i+1, r.theme.Path.Sprint(task.RelativePath), r.theme.Size.Sprint(FormatSize(task.Size)), resumeTag)
 		}
 	}
 }
@@ -418,7 +420,10 @@ func (r *Reporter) printProgressBarLocked() {
 	if filledWidth > barWidth {
 		filledWidth = barWidth
 	}
-	bar := strings.Repeat("█", filledWidth) + strings.Repeat("░", barWidth-filledWidth)
+	// Create colored progress bar
+	filled := strings.Repeat("█", filledWidth)
+	empty := strings.Repeat("░", barWidth-filledWidth)
+	bar := r.theme.ColoredProgressBar(filled, empty)
 
 	// capture current stage counts for UX hints
 	stageCounts := make(map[string]int)
@@ -500,25 +505,25 @@ func (r *Reporter) printProgressBarLocked() {
 	if r.isAdaptiveMode {
 		// Adaptive mode with worker count
 		progressLine = fmt.Sprintf(
-			"[%s] %5.1f%% %s/%s %s/s W:%d ETA:%s",
+			"[%s] %s %s/%s %s/s W:%s ETA:%s",
 			bar,
-			sizeProgress,
-			FormatSize(r.processedSize),
-			FormatSize(r.totalSize),
-			FormatSize(int64(displaySpeed)),
-			r.currentWorkers,
-			eta,
+			r.theme.Progress.Sprintf("%5.1f%%", sizeProgress),
+			r.theme.Size.Sprint(FormatSize(r.processedSize)),
+			r.theme.Size.Sprint(FormatSize(r.totalSize)),
+			r.theme.Speed.Sprint(FormatSize(int64(displaySpeed))),
+			r.theme.Count.Sprint(r.currentWorkers),
+			r.theme.Speed.Sprint(eta),
 		)
 	} else {
 		// Non-adaptive mode without worker count
 		progressLine = fmt.Sprintf(
-			"[%s] %5.1f%% %s/%s %s/s ETA:%s",
+			"[%s] %s %s/%s %s/s ETA:%s",
 			bar,
-			sizeProgress,
-			FormatSize(r.processedSize),
-			FormatSize(r.totalSize),
-			FormatSize(int64(displaySpeed)),
-			eta,
+			r.theme.Progress.Sprintf("%5.1f%%", sizeProgress),
+			r.theme.Size.Sprint(FormatSize(r.processedSize)),
+			r.theme.Size.Sprint(FormatSize(r.totalSize)),
+			r.theme.Speed.Sprint(FormatSize(int64(displaySpeed))),
+			r.theme.Speed.Sprint(eta),
 		)
 	}
 

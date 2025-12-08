@@ -21,15 +21,18 @@ type Logger struct {
 	mu              sync.Mutex
 	outputFile      *os.File
 	progressBarMode bool
+	theme           *ColorTheme // Color theme for console output
 }
 
 // NewLogger creates a new logger with the specified level
 func NewLogger(level LogLevel) *Logger {
+	theme := DefaultTheme
 	return &Logger{
 		level:    level,
-		infoLog:  log.New(os.Stdout, "[INFO]  ", log.LstdFlags),
-		debugLog: log.New(os.Stdout, "[DEBUG] ", log.LstdFlags),
-		errorLog: log.New(os.Stderr, "[ERROR] ", log.LstdFlags),
+		infoLog:  log.New(os.Stdout, theme.FormatLogLevel("INFO"), log.LstdFlags),
+		debugLog: log.New(os.Stdout, theme.FormatLogLevel("DEBUG"), log.LstdFlags),
+		errorLog: log.New(os.Stderr, theme.FormatLogLevel("ERROR"), log.LstdFlags),
+		theme:    theme,
 	}
 }
 
@@ -50,11 +53,12 @@ func NewLoggerWithFile(level LogLevel, filename string) (*Logger, error) {
 	debugWriter := io.MultiWriter(os.Stdout, file)
 	errorWriter := io.MultiWriter(os.Stderr, file)
 
-	logger.infoLog = log.New(infoWriter, "[INFO]  ", log.LstdFlags)
-	logger.debugLog = log.New(debugWriter, "[DEBUG] ", log.LstdFlags)
-	logger.errorLog = log.New(errorWriter, "[ERROR] ", log.LstdFlags)
+	// Console output uses colored prefixes, file output uses plain text
+	logger.infoLog = log.New(infoWriter, logger.theme.FormatLogLevel("INFO"), log.LstdFlags)
+	logger.debugLog = log.New(debugWriter, logger.theme.FormatLogLevel("DEBUG"), log.LstdFlags)
+	logger.errorLog = log.New(errorWriter, logger.theme.FormatLogLevel("ERROR"), log.LstdFlags)
 
-	// Create file-only loggers for progress bar mode
+	// Create file-only loggers for progress bar mode (plain text)
 	logger.fileInfoLog = log.New(file, "[INFO]  ", log.LstdFlags)
 	logger.fileDebugLog = log.New(file, "[DEBUG] ", log.LstdFlags)
 	logger.fileErrorLog = log.New(file, "[ERROR] ", log.LstdFlags)
