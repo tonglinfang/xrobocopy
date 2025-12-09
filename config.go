@@ -12,7 +12,7 @@ import (
 
 const (
 	// Version is the application version
-	Version = "1.3.2"
+	Version = "1.3.3"
 	// Author is the application author
 	Author = "Cani"
 	// AppName is the application name
