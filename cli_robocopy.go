@@ -302,6 +302,23 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 	case "COMPRESS":
 		// Network compression - not implemented
 
+	// Verification mode
+	case "VERIFY":
+		if switchValue == "" {
+			return fmt.Errorf("/VERIFY requires a value (none, size, or hash)")
+		}
+		lowerValue := strings.ToLower(switchValue)
+		switch lowerValue {
+		case "none":
+			config.Verify = VerifyNone
+		case "size":
+			config.Verify = VerifySize
+		case "hash":
+			config.Verify = VerifyHash
+		default:
+			return fmt.Errorf("invalid /VERIFY value: %s (must be none, size, or hash)", switchValue)
+		}
+
 	// Help
 	case "?", "HELP", "H":
 		PrintRobocopyUsage()

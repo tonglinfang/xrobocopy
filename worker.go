@@ -531,12 +531,14 @@ func (wp *WorkerPool) verifyFile(task *FileTask) error {
 		}
 		defer destFile.Close()
 
-		srcHash, err := calculateFileHash(srcFile)
+		// Calculate source hash (with progress reporting)
+		srcHash, err := calculateFileHash(srcFile, wp.reporter)
 		if err != nil {
 			return fmt.Errorf("failed to calculate source hash: %w", err)
 		}
 
-		destHash, err := calculateFileHash(destFile)
+		// Calculate destination hash (with progress reporting)
+		destHash, err := calculateFileHash(destFile, wp.reporter)
 		if err != nil {
 			return fmt.Errorf("failed to calculate destination hash: %w", err)
 		}
@@ -552,16 +554,32 @@ func (wp *WorkerPool) verifyFile(task *FileTask) error {
 	return nil
 }
 
-// calculateFileHash calculates SHA256 hash of a file
-func calculateFileHash(file *os.File) (string, error) {
+// calculateFileHash calculates SHA256 hash of a file with progress reporting
+func calculateFileHash(file *os.File, reporter *Reporter) (string, error) {
 	// Seek to beginning
 	if _, err := file.Seek(0, 0); err != nil {
 		return "", err
 	}
 
 	hasher := sha256.New()
-	if _, err := io.Copy(hasher, file); err != nil {
-		return "", err
+
+	// Use a buffer for reading and progress reporting
+	buffer := make([]byte, progressBufferSize)
+	for {
+		n, err := file.Read(buffer)
+		if n > 0 {
+			hasher.Write(buffer[:n])
+			// Report progress to show verification percentage
+			if reporter != nil {
+				reporter.AddVerifyProgress(int64(n))
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil

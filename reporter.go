@@ -51,10 +51,12 @@ type Reporter struct {
 	lastReportedStage    string
 
 	// Verification progress tracking
-	verifyingCount  int // Current number of files in verification stage
-	verifiedCount   int // Total verified files count
-	finalizingCount int // Current number of files in metadata finalization stage
-	finalizedCount  int // Total finalized files count
+	verifyingCount      int   // Current number of files in verification stage
+	verifiedCount       int   // Total verified files count
+	finalizingCount     int   // Current number of files in metadata finalization stage
+	finalizedCount      int   // Total finalized files count
+	verifyProcessedSize int64 // Bytes verified so far (for progress display)
+	verifyTotalSize     int64 // Total bytes to verify (for progress display)
 
 	mu sync.Mutex
 }
@@ -248,11 +250,29 @@ func (r *Reporter) UpdateFileStage(task *FileTask, stage string) {
 		// Increment new stage counter
 		if stage == stageVerifying {
 			r.verifyingCount++
+			// When entering verify stage, add file size to total bytes to verify
+			r.verifyTotalSize += task.Size
 		} else if stage == stageMetadata {
 			r.finalizingCount++
 		}
 
 		info.Stage = stage
+	}
+}
+
+// AddVerifyProgress updates verification progress by bytes
+func (r *Reporter) AddVerifyProgress(bytes int64) {
+	if bytes == 0 {
+		return
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.verifyProcessedSize += bytes
+	// Ensure we don't exceed total
+	if r.verifyProcessedSize > r.verifyTotalSize {
+		r.verifyProcessedSize = r.verifyTotalSize
 	}
 }
 
@@ -556,8 +576,16 @@ func (r *Reporter) printProgressBarLocked() {
 
 func (r *Reporter) formatStageStatus(stageCounts map[string]int, sizeProgress float64) string {
 	// Show detailed progress for finishing stages
-	// Format: [verify:6/10] means 5 verified + 1 verifying out of 10 total files
+	// For verify stage: show percentage based on bytes verified (more meaningful than file count)
 	if count := stageCounts[stageVerifying]; count > 0 {
+		if r.verifyTotalSize > 0 {
+			verifyProgress := float64(r.verifyProcessedSize) / float64(r.verifyTotalSize) * 100
+			if verifyProgress > 100 {
+				verifyProgress = 100
+			}
+			return fmt.Sprintf("[verify:%5.1f%%]", verifyProgress)
+		}
+		// Fallback to file count if no byte info available
 		current := r.verifiedCount + r.verifyingCount
 		return fmt.Sprintf("[verify:%d/%d]", current, r.totalFiles)
 	}
