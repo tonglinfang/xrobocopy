@@ -1,0 +1,234 @@
+package core
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+const (
+	// Version is the application version
+	Version = "1.3.4"
+	// Author is the application author
+	Author = "Cani"
+	// AppName is the application name
+	AppName = "xrobocopy"
+)
+
+// SecureChannelType defines the type of secure channel
+type SecureChannelType string
+
+const (
+	SecureChannelNone SecureChannelType = "none"
+	SecureChannelTLS  SecureChannelType = "tls"
+	SecureChannelSSH  SecureChannelType = "ssh"
+)
+
+// VerifyMode defines the verification mode for file integrity
+type VerifyMode string
+
+const (
+	VerifyNone VerifyMode = "none"
+	VerifySize VerifyMode = "size"
+	VerifyHash VerifyMode = "hash"
+)
+
+// ProgressMode defines the progress display mode
+type ProgressMode string
+
+const (
+	ProgressBar     ProgressMode = "bar"
+	ProgressSummary ProgressMode = "summary"
+	ProgressQuiet   ProgressMode = "quiet"
+)
+
+// LogLevel defines the logging level
+type LogLevel string
+
+const (
+	LogLevelInfo  LogLevel = "info"
+	LogLevelDebug LogLevel = "debug"
+)
+
+// Config holds all configuration parameters
+type Config struct {
+	// Required parameters
+	Source string
+	Dest   string
+
+	// Performance parameters
+	Workers      int
+	ChunkSize    int64
+	AdaptiveMode bool // Enable adaptive worker scaling based on system performance
+
+	// Resume parameters
+	ResumeDB    string
+	ResumeReset bool
+
+	// Filter parameters
+	Include []string
+	Exclude []string
+
+	// Retry parameters
+	Retry           int
+	RetryInterval   time.Duration
+	RetryBackoffMax time.Duration
+
+	// Network parameters
+	BandwidthLimit int64
+	SecureChannel  SecureChannelType
+
+	// Verification parameters
+	Verify VerifyMode
+
+	// Output parameters
+	DryRun   bool
+	LogLevel LogLevel
+	Progress ProgressMode
+}
+
+// DefaultConfig returns a configuration with default values
+func DefaultConfig() *Config {
+	return &Config{
+		Workers:         0,               // 0 means auto-detect and enable adaptive mode
+		ChunkSize:       8 * 1024 * 1024, // 8 MB
+		AdaptiveMode:    true,            // Enable by default, disabled when /MT is specified
+		ResumeDB:        ".xrobocopy/state.db",
+		Retry:           3,
+		RetryInterval:   2 * time.Second,
+		RetryBackoffMax: 30 * time.Second,
+		SecureChannel:   SecureChannelNone,
+		Verify:          VerifyHash,
+		LogLevel:        LogLevelInfo,
+		Progress:        ProgressBar,
+	}
+}
+
+// Validate checks if the configuration is valid
+func (c *Config) Validate() error {
+	// Check required parameters
+	if c.Source == "" {
+		return errors.New("source path is required")
+	}
+	if c.Dest == "" {
+		return errors.New("destination path is required")
+	}
+
+	// Check if source exists
+	if _, err := os.Stat(c.Source); os.IsNotExist(err) {
+		return fmt.Errorf("source path does not exist: %s", c.Source)
+	}
+
+	// Check workers count
+	// Workers = 0 means adaptive mode, will be set to NumCPU() initially
+	if c.Workers < 0 {
+		return fmt.Errorf("workers must be non-negative, got: %d", c.Workers)
+	}
+	if c.Workers == 0 {
+		// Adaptive mode - set initial workers to NumCPU
+		c.Workers = runtime.NumCPU()
+		c.AdaptiveMode = true
+	}
+
+	// Check chunk size
+	if c.ChunkSize <= 0 {
+		return fmt.Errorf("chunk size must be positive, got: %d", c.ChunkSize)
+	}
+
+	// Minimum chunk size (64 KB)
+	if c.ChunkSize < 64*1024 {
+		return fmt.Errorf("chunk size must be at least 64KB, got: %d", c.ChunkSize)
+	}
+
+	// Check retry parameters
+	if c.Retry < 0 {
+		return fmt.Errorf("retry count must be non-negative, got: %d", c.Retry)
+	}
+	if c.RetryInterval < 0 {
+		return fmt.Errorf("retry interval must be non-negative, got: %v", c.RetryInterval)
+	}
+	if c.RetryBackoffMax < c.RetryInterval {
+		return fmt.Errorf("retry backoff max (%v) must be >= retry interval (%v)",
+			c.RetryBackoffMax, c.RetryInterval)
+	}
+
+	// Check bandwidth limit
+	if c.BandwidthLimit < 0 {
+		return fmt.Errorf("bandwidth limit must be non-negative, got: %d", c.BandwidthLimit)
+	}
+
+	// Ensure resume DB directory exists
+	if !c.DryRun && !c.ResumeReset {
+		resumeDir := filepath.Dir(c.ResumeDB)
+		if err := os.MkdirAll(resumeDir, 0755); err != nil {
+			return fmt.Errorf("failed to create resume DB directory: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// ParseSize parses a size string like "8MB", "16KB", "1GB" into bytes
+func ParseSize(s string) (int64, error) {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	if s == "" {
+		return 0, errors.New("empty size string")
+	}
+
+	multiplier := int64(1)
+	var numStr string
+
+	// Check for size suffix
+	if strings.HasSuffix(s, "GB") || strings.HasSuffix(s, "G") {
+		multiplier = 1024 * 1024 * 1024
+		if strings.HasSuffix(s, "GB") {
+			numStr = s[:len(s)-2]
+		} else {
+			numStr = s[:len(s)-1]
+		}
+	} else if strings.HasSuffix(s, "MB") || strings.HasSuffix(s, "M") {
+		multiplier = 1024 * 1024
+		if strings.HasSuffix(s, "MB") {
+			numStr = s[:len(s)-2]
+		} else {
+			numStr = s[:len(s)-1]
+		}
+	} else if strings.HasSuffix(s, "KB") || strings.HasSuffix(s, "K") {
+		multiplier = 1024
+		if strings.HasSuffix(s, "KB") {
+			numStr = s[:len(s)-2]
+		} else {
+			numStr = s[:len(s)-1]
+		}
+	} else if strings.HasSuffix(s, "B") {
+		numStr = s[:len(s)-1]
+	} else {
+		numStr = s
+	}
+
+	var num int64
+	_, err := fmt.Sscanf(numStr, "%d", &num)
+	if err != nil {
+		return 0, fmt.Errorf("invalid size format: %s", s)
+	}
+
+	return num * multiplier, nil
+}
+
+// FormatSize formats bytes into human-readable size string
+func FormatSize(bytes int64) string {
+	const unit = 1024
+	if bytes < unit {
+		return fmt.Sprintf("%d B", bytes)
+	}
+	div, exp := int64(unit), 0
+	for n := bytes / unit; n >= unit; n /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.2f %cB", float64(bytes)/float64(div), "KMGTPE"[exp])
+}
