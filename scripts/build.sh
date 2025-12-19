@@ -2,7 +2,7 @@
 set -e
 
 APP_NAME="xrobocopy"
-VERSION="1.3.4"
+VERSION="1.4.0"
 
 # Get Git commit hash (short)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "none")
