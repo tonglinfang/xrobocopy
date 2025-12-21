@@ -1,51 +1,144 @@
 # xrobocopy
 
-**Version:** 1.0.0
+**Version:** 1.3.4
 **Author:** Cani
 
 A high-performance, resumable file copy tool inspired by Windows Robocopy, written in Go.
 
 ## Features
 
-- **Multi-threaded copying** with configurable worker pools
-- **Resumable transfers** with chunk-level progress tracking
-- **Network optimization** with bandwidth limiting and RTT monitoring
-- **Cross-platform** support (Windows, Linux, macOS)
-- **Robocopy-compatible CLI** for easy migration
-- **Progress reporting** with real-time statistics
+- **Adaptive worker scaling** - Automatically adjusts concurrency based on system performance
+- **Resumable transfers** - Chunk-level progress tracking with resume support after interruption
+- **Network optimization** - Bandwidth limiting, RTT monitoring, and intelligent retry strategies
+- **Cross-platform support** - Native binaries for Windows, Linux, and macOS (amd64 & arm64)
+- **Robocopy-compatible CLI** - Familiar syntax for easy migration from Windows Robocopy
+- **Progress reporting** - Real-time statistics with color-coded output and progress bars
+- **File verification** - Multiple verification modes (none, size, hash) for data integrity
+- **Smart filtering** - Include/exclude patterns for selective copying
 
 ## Installation
 
+### From Source
+
 ```bash
-go build -o xrobocopy
+# Clone the repository
+git clone https://github.com/yourusername/xrobocopy.git
+cd xrobocopy
+
+# Build for all platforms (Linux/macOS)
+chmod +x scripts/build.sh && scripts/build.sh
+
+# Build for all platforms (Windows)
+scripts\build.bat
+
+# Quick build for current platform only
+./scripts/quick-build.sh  # Linux/macOS
+scripts\quick-build.bat   # Windows
+```
+
+### Download Binary
+
+Download pre-built binaries for your platform:
+
+- Windows: `xrobocopy-windows-amd64.exe` or `xrobocopy-windows-arm64.exe`
+- Linux: `xrobocopy-linux-amd64` or `xrobocopy-linux-arm64`
+- macOS: `xrobocopy-darwin-amd64` or `xrobocopy-darwin-arm64`
+
+## Quick Start
+
+### Display Version
+
+```bash
+xrobocopy --version
+xrobocopy -v
+xrobocopy /VERSION  # Robocopy compatible
+```
+
+### Basic Usage
+
+```bash
+xrobocopy <source> <destination> [flags]
+```
+
+### Common Examples
+
+```bash
+# Simple directory copy with default settings (adaptive mode enabled)
+xrobocopy /path/to/source /path/to/dest
+
+# Copy with 8 concurrent workers (disables adaptive mode)
+xrobocopy /path/to/source /path/to/dest --workers 8
+
+# Copy with file pattern filtering
+xrobocopy /path/to/source /path/to/dest --include "*.mp4" --exclude "*.tmp"
+
+# Copy with bandwidth limiting (100MB/s)
+xrobocopy /path/to/source /path/to/dest --bandwidth-limit 104857600
+
+# Dry-run mode (list files without copying)
+xrobocopy /path/to/source /path/to/dest --dry-run
+
+# Resume an interrupted transfer
+xrobocopy /path/to/source /path/to/dest --resume-db .xrobocopy/state.db
+
+# Robocopy compatible syntax
+xrobocopy /path/to/source /path/to/dest /MT:8  # 8 workers
+xrobocopy /path/to/source /path/to/dest /L     # List only (dry-run)
 ```
 
 ## Usage
 
-Display version information:
-```bash
-xrobocopy --version
-xrobocopy -v
-xrobocopy /VERSION
-```
+For complete flag reference and detailed usage:
 
-Copy files:
-```bash
-xrobocopy source destination [options]
-```
-
-For detailed usage information:
 ```bash
 xrobocopy --help
 ```
 
-## Key Optimizations in v1.0.0
+For detailed architecture and design decisions, see [DESIGN.md](DESIGN.md).
 
-- **Memory efficiency**: Buffer pool implementation reduces allocations
-- **Code consolidation**: Unified chunk calculation logic
-- **Extensibility**: Statistics interface for component metrics
-- **Logging optimization**: Extracted common logging patterns
+## Configuration
+
+### Key Flags
+
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--workers, -w` | 0 (auto) | Number of concurrent workers (0 enables adaptive mode) |
+| `--chunk-size, -c` | 8MB | Chunk size for file operations |
+| `--adaptive, -a` | true | Enable adaptive worker scaling |
+| `--resume-db` | .xrobocopy/state.db | Resume state database path |
+| `--include, -i` | none | Include file patterns (can specify multiple) |
+| `--exclude, -e` | none | Exclude file patterns (can specify multiple) |
+| `--retry` | 3 | Number of retry attempts |
+| `--bandwidth-limit, -b` | 0 (unlimited) | Bandwidth limit in bytes/sec |
+| `--verify` | hash | Verification mode: none, size, hash |
+| `--progress, -p` | bar | Progress mode: bar, summary, quiet |
+| `--dry-run` | false | Show what would be copied without copying |
+| `--log-level` | info | Log level: info, debug |
+
+### Adaptive Mode
+
+When `--workers` is set to 0 (default), xrobocopy automatically:
+- Detects CPU count and sets initial worker count
+- Monitors disk I/O and network performance
+- Dynamically adjusts worker count based on system load
+- Scales down workers when error rates exceed threshold
+
+Specifying a fixed worker count (e.g., `--workers 8`) disables adaptive mode.
+
+## Building from Source
+
+See [scripts/README.md](scripts/README.md) for detailed build instructions and troubleshooting.
+
+### Build System
+
+The project uses cross-platform build scripts with automatic version injection:
+
+- **Version**: Extracted from `internal/core/config.go`
+- **Commit**: Automatically obtained from `git rev-parse --short HEAD`
+- **Build Date**: ISO 8601 format timestamp
+
+All binaries are output to the `bin/` directory in the project root.
 
 ## License
 
-Open source project by Cani 
+Open source project by Cani

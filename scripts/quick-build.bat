@@ -7,7 +7,7 @@ REM Change to project root directory (parent of scripts)
 cd /d "%~dp0.."
 
 set APP_NAME=xrobocopy
-set VERSION=1.3.4
+set VERSION=1.4.0
 
 for /f %%i in ('git rev-parse --short HEAD 2^>nul') do set COMMIT=%%i
 if not defined COMMIT set COMMIT=dev

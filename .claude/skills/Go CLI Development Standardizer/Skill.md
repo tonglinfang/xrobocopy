@@ -211,6 +211,19 @@ chmod +x scripts/build.sh && scripts/build.sh
 
 ***
 
+## 📚 Documentation Requirements
+
+| Document | Purpose |
+|----------|---------|
+| `README.md` | Project overview, installation, and quick start. |
+| `DESIGN.md` | Detailed design architecture and usage guide. |
+
+**Rules**:
+- Only create `README.md` and `DESIGN.md`.
+- Do not create any other documentation files.
+
+***
+
 ## ✅ Compliance Checklist
 
 - [ ] `cmd/<app>/main.go` contains exact version vars

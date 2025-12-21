@@ -1,3 +1,6 @@
+// Package core implements the core functionality for xrobocopy file copying operations.
+// This includes configuration management, file planning, worker pool execution,
+// adaptive scaling, progress reporting, and resume state management.
 package core
 
 import (

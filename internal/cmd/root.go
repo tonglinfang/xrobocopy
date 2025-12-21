@@ -1,3 +1,6 @@
+// Package cmd implements the command-line interface for xrobocopy.
+// It uses Cobra for command parsing and provides the root command
+// with all flags and subcommands for the application.
 package cmd
 
 import (
