@@ -80,7 +80,10 @@ func (flm *FileLockManager) Unlock(filePath string) error {
 
 	// Remove lock file
 	lockFile := filePath + ".xrobocopy.lock"
-	os.Remove(lockFile)
+	if err := os.Remove(lockFile); err != nil && !os.IsNotExist(err) {
+		// Log warning but don't fail - lock is already released
+		flm.logger.Error("Failed to remove lock file %s: %v", lockFile, err)
+	}
 
 	// Remove from map
 	delete(flm.locks, filePath)
@@ -100,7 +103,9 @@ func (flm *FileLockManager) UnlockAll() {
 		}
 
 		lockFile := filePath + ".xrobocopy.lock"
-		os.Remove(lockFile)
+		if err := os.Remove(lockFile); err != nil && !os.IsNotExist(err) {
+			flm.logger.Error("Failed to remove lock file %s: %v", lockFile, err)
+		}
 	}
 
 	flm.locks = make(map[string]*flock.Flock)

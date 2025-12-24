@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -10,6 +11,19 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+)
+
+const (
+	// Buffer and channel configuration
+	progressBufferSize = 512 * 1024 // 512KB per progress update
+	taskChannelBuffer  = 100        // Buffer size for task channel
+	errorChannelBuffer = 100        // Buffer size for error channel
+
+	// Worker scaling configuration
+	workerBatchSize       = 10              // Number of workers to start per batch
+	workerBatchDelay      = 5 * time.Second // Delay between worker batches
+	scalingCheckInterval  = 10 * time.Second // Interval for adaptive scaling checks
+	smallWorkerThreshold  = 10              // Threshold for small worker count (no batching)
 )
 
 // WorkerPool manages parallel file copy operations
@@ -37,8 +51,6 @@ type WorkerPool struct {
 	workerStopChans []chan struct{}
 	workersWg       sync.WaitGroup
 }
-
-const progressBufferSize int64 = 512 * 1024 // 512KB per progress update
 
 // NewWorkerPool creates a new worker pool
 func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter, netMonitor *NetworkMonitor, diskMonitor *DiskIOMonitor, scaler *AdaptiveScaler, logger *Logger) *WorkerPool {
@@ -75,7 +87,7 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 }
 
 // Execute executes all file copy tasks
-func (wp *WorkerPool) Execute(tasks []*FileTask) error {
+func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 	if len(tasks) == 0 {
 		wp.logger.Info("No files to copy")
 		return nil
@@ -90,10 +102,10 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 	wp.reporter.Start(tasks)
 
 	// Create task channel (buffered to avoid blocking)
-	taskChan := make(chan *FileTask, 100)
+	taskChan := make(chan *FileTask, taskChannelBuffer)
 
 	// Create error channel
-	errChan := make(chan error, 100)
+	errChan := make(chan error, errorChannelBuffer)
 
 	// Start task feeder goroutine
 	go func() {
@@ -104,16 +116,32 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 	}()
 
 	// Start initial workers with gradual warm-up to avoid connection burst
-	wp.startWorkersGradually(wp.config.Workers, taskChan, errChan)
+	wp.startWorkersGradually(ctx, wp.config.Workers, taskChan, errChan)
 
 	// If adaptive mode is enabled, start the scaling monitor
 	scalingDone := make(chan struct{})
 	if wp.config.AdaptiveMode && wp.scaler != nil {
-		go wp.monitorAndScale(taskChan, errChan, scalingDone)
+		go wp.monitorAndScale(ctx, taskChan, errChan, scalingDone)
 	}
 
-	// Wait for all workers to complete
-	wp.workersWg.Wait()
+	// Wait for all workers to complete or context cancellation
+	done := make(chan struct{})
+	go func() {
+		wp.workersWg.Wait()
+		close(done)
+	}()
+
+	select {
+	case <-done:
+		// Workers completed normally
+	case <-ctx.Done():
+		// Context cancelled, signal workers to stop
+		wp.logger.Info("Copy operation cancelled")
+		// Close task channel to signal workers
+		close(taskChan)
+		// Wait for workers to finish their current tasks
+		wp.workersWg.Wait()
+	}
 
 	if wp.config.AdaptiveMode {
 		close(scalingDone)
@@ -134,44 +162,46 @@ func (wp *WorkerPool) Execute(tasks []*FileTask) error {
 
 	wp.reporter.Complete()
 
+	// Return detailed error information
 	if len(errors) > 0 {
-		return fmt.Errorf("encountered %d errors during copy", len(errors))
+		// Return first error with count for context
+		if len(errors) == 1 {
+			return fmt.Errorf("copy failed: %w", errors[0])
+		}
+		// For multiple errors, return the first error with total count
+		return fmt.Errorf("encountered %d errors during copy, first error: %w", len(errors), errors[0])
 	}
 
 	return nil
 }
 
 // startWorkersGradually starts workers in batches to avoid connection burst
-func (wp *WorkerPool) startWorkersGradually(targetWorkers int, taskChan <-chan *FileTask, errChan chan<- error) {
+func (wp *WorkerPool) startWorkersGradually(ctx context.Context, targetWorkers int, taskChan <-chan *FileTask, errChan chan<- error) {
 	if targetWorkers <= 0 {
 		return
 	}
 
-	// Determine batch size and delay based on total workers
-	batchSize := 10
-	delayBetweenBatches := 5 * time.Second
-
 	// For small number of workers, start all at once
-	if targetWorkers <= 10 {
+	if targetWorkers <= smallWorkerThreshold {
 		for i := 0; i < targetWorkers; i++ {
-			wp.startWorker(i, taskChan, errChan)
+			wp.startWorker(ctx, i, taskChan, errChan)
 		}
 		wp.logger.Info("Started %d workers", targetWorkers)
 		return
 	}
 
 	// For larger deployments, use gradual warm-up
-	wp.logger.Info("Starting %d workers in batches of %d (warm-up mode)", targetWorkers, batchSize)
+	wp.logger.Info("Starting %d workers in batches of %d (warm-up mode)", targetWorkers, workerBatchSize)
 
-	for started := 0; started < targetWorkers; started += batchSize {
-		end := started + batchSize
+	for started := 0; started < targetWorkers; started += workerBatchSize {
+		end := started + workerBatchSize
 		if end > targetWorkers {
 			end = targetWorkers
 		}
 
 		// Start this batch
 		for i := started; i < end; i++ {
-			wp.startWorker(i, taskChan, errChan)
+			wp.startWorker(ctx, i, taskChan, errChan)
 		}
 
 		currentBatch := end - started
@@ -179,7 +209,7 @@ func (wp *WorkerPool) startWorkersGradually(targetWorkers int, taskChan <-chan *
 
 		// Wait before starting next batch (except for the last batch)
 		if end < targetWorkers {
-			time.Sleep(delayBetweenBatches)
+			time.Sleep(workerBatchDelay)
 		}
 	}
 
@@ -187,7 +217,7 @@ func (wp *WorkerPool) startWorkersGradually(targetWorkers int, taskChan <-chan *
 }
 
 // startWorker starts a new worker
-func (wp *WorkerPool) startWorker(workerID int, taskChan <-chan *FileTask, errChan chan<- error) {
+func (wp *WorkerPool) startWorker(ctx context.Context, workerID int, taskChan <-chan *FileTask, errChan chan<- error) {
 	stopCh := make(chan struct{})
 
 	wp.workerCountLock.Lock()
@@ -197,13 +227,13 @@ func (wp *WorkerPool) startWorker(workerID int, taskChan <-chan *FileTask, errCh
 	wp.workersWg.Add(1)
 	go func() {
 		defer wp.workersWg.Done()
-		wp.worker(workerID, taskChan, errChan, stopCh)
+		wp.worker(ctx, workerID, taskChan, errChan, stopCh)
 	}()
 }
 
 // monitorAndScale monitors system performance and adjusts worker count
-func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- error, done <-chan struct{}) {
-	ticker := time.NewTicker(10 * time.Second)
+func (wp *WorkerPool) monitorAndScale(ctx context.Context, taskChan <-chan *FileTask, errChan chan<- error, done <-chan struct{}) {
+	ticker := time.NewTicker(scalingCheckInterval)
 	defer ticker.Stop()
 
 	for {
@@ -222,7 +252,7 @@ func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- 
 
 				for i := 0; i < toAdd; i++ {
 					newWorkerID := currentWorkers + i
-					wp.startWorker(newWorkerID, taskChan, errChan)
+					wp.startWorker(ctx, newWorkerID, taskChan, errChan)
 				}
 
 				wp.workerCountLock.Lock()
@@ -238,22 +268,27 @@ func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- 
 				wp.logger.Info("Scaling down: removing %d workers (%d -> %d)", toRemove, currentWorkers, targetWorkers)
 
 				wp.workerCountLock.Lock()
-				for i := 0; i < toRemove && i < len(wp.workerStopChans); i++ {
-					select {
-					case <-wp.workerStopChans[i]:
-						// Already closed
-					default:
-						close(wp.workerStopChans[i])
-					}
-				}
-				// Remove closed channels
+				// Close channels safely from the end of the slice
+				chansToClose := make([]chan struct{}, 0, toRemove)
 				if toRemove < len(wp.workerStopChans) {
-					wp.workerStopChans = wp.workerStopChans[toRemove:]
+					chansToClose = wp.workerStopChans[len(wp.workerStopChans)-toRemove:]
+					wp.workerStopChans = wp.workerStopChans[:len(wp.workerStopChans)-toRemove]
 				} else {
+					chansToClose = wp.workerStopChans
 					wp.workerStopChans = make([]chan struct{}, 0)
 				}
 				wp.workerCount = targetWorkers
 				wp.workerCountLock.Unlock()
+
+				// Close channels outside the lock to avoid holding lock during channel operations
+				for _, ch := range chansToClose {
+					select {
+					case <-ch:
+						// Already closed
+					default:
+						close(ch)
+					}
+				}
 
 				wp.scaler.SetCurrentWorkers(targetWorkers)
 				wp.reporter.SetWorkerCount(targetWorkers)
@@ -266,7 +301,7 @@ func (wp *WorkerPool) monitorAndScale(taskChan <-chan *FileTask, errChan chan<- 
 }
 
 // worker processes file tasks
-func (wp *WorkerPool) worker(workerID int, taskChan <-chan *FileTask, errChan chan<- error, stopCh <-chan struct{}) {
+func (wp *WorkerPool) worker(ctx context.Context, workerID int, taskChan <-chan *FileTask, errChan chan<- error, stopCh <-chan struct{}) {
 	wp.logger.Debug("Worker %d started", workerID)
 
 	for {
@@ -294,6 +329,11 @@ func (wp *WorkerPool) worker(workerID int, taskChan <-chan *FileTask, errChan ch
 			// Graceful shutdown requested
 			wp.logger.Debug("Worker %d stopping (scale down)", workerID)
 			return
+
+		case <-ctx.Done():
+			// Context cancelled
+			wp.logger.Debug("Worker %d stopping (context cancelled)", workerID)
+			return
 		}
 	}
 }
@@ -317,14 +357,24 @@ func (wp *WorkerPool) copyFile(task *FileTask) error {
 	if err != nil {
 		return fmt.Errorf("failed to open source file: %w", err)
 	}
-	defer srcFile.Close()
+	// Track if files are closed to avoid double-close in defer
+	var srcClosed, destClosed bool
+	defer func() {
+		if !srcClosed && srcFile != nil {
+			srcFile.Close()
+		}
+	}()
 
 	// Open or create destination file
 	destFile, err := os.OpenFile(task.DestPath, os.O_CREATE|os.O_WRONLY, 0644)
 	if err != nil {
 		return fmt.Errorf("failed to open destination file: %w", err)
 	}
-	defer destFile.Close()
+	defer func() {
+		if !destClosed && destFile != nil {
+			destFile.Close()
+		}
+	}()
 
 	// Set file size
 	if err := destFile.Truncate(task.Size); err != nil {
@@ -351,9 +401,16 @@ func (wp *WorkerPool) copyFile(task *FileTask) error {
 		return fmt.Errorf("failed to sync file: %w", err)
 	}
 
-	// Close files before verification
-	srcFile.Close()
-	destFile.Close()
+	// Close files before verification to ensure all data is flushed
+	if err := srcFile.Close(); err != nil {
+		wp.logger.Error("Failed to close source file %s: %v", task.SourcePath, err)
+	}
+	srcClosed = true
+
+	if err := destFile.Close(); err != nil {
+		return fmt.Errorf("failed to close destination file: %w", err)
+	}
+	destClosed = true
 
 	// Verify file if needed
 	if wp.config.Verify != VerifyNone {

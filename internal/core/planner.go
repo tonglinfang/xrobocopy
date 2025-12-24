@@ -81,6 +81,12 @@ func (p *Planner) Plan() ([]*FileTask, error) {
 				return nil
 			}
 
+			// Validate relative path to prevent directory traversal attacks
+			if !isValidRelativePath(relativePath) {
+				p.logger.Error("Invalid relative path detected (security): %s", relativePath)
+				return nil
+			}
+
 			// Apply filters
 			if !p.shouldIncludeFile(relativePath) {
 				p.logger.Debug("Skipping file (filtered): %s", relativePath)
@@ -107,6 +113,11 @@ func (p *Planner) Plan() ([]*FileTask, error) {
 	} else {
 		// Single file copy
 		relativePath := filepath.Base(p.config.Source)
+
+		// Validate relative path
+		if !isValidRelativePath(relativePath) {
+			return nil, fmt.Errorf("invalid file name (security): %s", relativePath)
+		}
 
 		// Apply filters
 		if !p.shouldIncludeFile(relativePath) {
@@ -368,4 +379,26 @@ func FormatTaskSummary(tasks []*FileTask) string {
 	}
 
 	return sb.String()
+}
+
+// isValidRelativePath validates a relative path to prevent directory traversal attacks
+func isValidRelativePath(relativePath string) bool {
+	// Check for absolute path
+	if filepath.IsAbs(relativePath) {
+		return false
+	}
+
+	// Check for parent directory references
+	if strings.Contains(relativePath, "..") {
+		return false
+	}
+
+	// Clean the path and compare with original
+	// If they differ, the path contains suspicious elements
+	cleaned := filepath.Clean(relativePath)
+	if cleaned != relativePath && cleaned != "."+string(filepath.Separator)+relativePath {
+		return false
+	}
+
+	return true
 }

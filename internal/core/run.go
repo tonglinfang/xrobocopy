@@ -68,7 +68,7 @@ func RunCopy(ctx context.Context, config *Config) error {
 	workerPool := NewWorkerPool(config, resumeStore, reporter, netMonitor, diskMonitor, scaler, logger)
 
 	// Execute file copy operations
-	if err := workerPool.Execute(tasks); err != nil {
+	if err := workerPool.Execute(ctx, tasks); err != nil {
 		return fmt.Errorf("execution failed: %w", err)
 	}
 

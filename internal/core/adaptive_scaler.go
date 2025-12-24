@@ -6,6 +6,14 @@ import (
 	"time"
 )
 
+const (
+	// Adaptive scaling configuration
+	maxWorkerLimit          = 128             // Absolute maximum workers allowed
+	minWorkerDivisor        = 4               // Divisor for calculating minimum workers
+	scalingEvaluationPeriod = 10 * time.Second // How often to evaluate scaling decisions
+	scaleHistorySize        = 10              // Number of scaling events to remember
+)
+
 // AdaptiveScaler manages dynamic worker scaling based on system performance
 type AdaptiveScaler struct {
 	config      *Config
@@ -35,13 +43,13 @@ type AdaptiveScaler struct {
 // NewAdaptiveScaler creates a new adaptive scaler
 func NewAdaptiveScaler(config *Config, netMonitor *NetworkMonitor, diskMonitor *DiskIOMonitor, logger *Logger) *AdaptiveScaler {
 	maxWorkers := config.Workers * 2
-	if maxWorkers > 128 {
-		maxWorkers = 128
+	if maxWorkers > maxWorkerLimit {
+		maxWorkers = maxWorkerLimit
 	}
 
 	minWorkers := 1
-	if config.Workers > 4 {
-		minWorkers = config.Workers / 4
+	if config.Workers > minWorkerDivisor {
+		minWorkers = config.Workers / minWorkerDivisor
 	}
 
 	as := &AdaptiveScaler{
@@ -54,7 +62,7 @@ func NewAdaptiveScaler(config *Config, netMonitor *NetworkMonitor, diskMonitor *
 		minWorkers:          minWorkers,
 		maxWorkers:          maxWorkers,
 		lastScaleTime:       time.Now(),
-		scaleHistory:        make([]int, 0, 10),
+		scaleHistory:        make([]int, 0, scaleHistorySize),
 		consecutiveFailures: 0,
 		backoffMultiplier:   1.0,
 		stopCh:              make(chan struct{}),
@@ -99,7 +107,7 @@ func (as *AdaptiveScaler) Stop() {
 
 // scalingLoop runs the scaling decision loop
 func (as *AdaptiveScaler) scalingLoop() {
-	ticker := time.NewTicker(10 * time.Second)
+	ticker := time.NewTicker(scalingEvaluationPeriod)
 	defer ticker.Stop()
 
 	for {
@@ -215,7 +223,7 @@ func (as *AdaptiveScaler) evaluateAndScale() {
 
 		// Record in history
 		as.scaleHistory = append(as.scaleHistory, newTarget)
-		if len(as.scaleHistory) > 10 {
+		if len(as.scaleHistory) > scaleHistorySize {
 			as.scaleHistory = as.scaleHistory[1:]
 		}
 

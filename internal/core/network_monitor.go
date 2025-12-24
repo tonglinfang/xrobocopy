@@ -10,7 +10,6 @@ type NetworkMetrics struct {
 	RTT              time.Duration // Round-trip time
 	Throughput       int64         // Bytes per second
 	ErrorRate        float64       // Error rate (0-1)
-	PacketLoss       float64       // Packet loss rate (0-1)
 	LastUpdate       time.Time
 	TotalBytes       int64
 	TotalErrors      int64
@@ -233,7 +232,6 @@ func (nm *NetworkMonitor) GetStats() map[string]interface{} {
 		"rtt_ms":             nm.metrics.RTT.Milliseconds(),
 		"throughput_bytes":   nm.metrics.Throughput,
 		"error_rate":         nm.metrics.ErrorRate,
-		"packet_loss":        nm.metrics.PacketLoss,
 		"total_bytes":        nm.metrics.TotalBytes,
 		"total_errors":       nm.metrics.TotalErrors,
 		"total_operations":   nm.metrics.TotalOperations,
