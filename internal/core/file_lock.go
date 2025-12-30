@@ -13,32 +13,66 @@ import (
 
 // FileLockManager manages file locks to prevent concurrent writes
 type FileLockManager struct {
-	locks  map[string]*flock.Flock
-	mu     sync.Mutex
-	logger *Logger
+	locks        map[string]*flock.Flock
+	mu           sync.Mutex
+	logger       *Logger
+	dirMutexes   map[string]*sync.Mutex
+	dirMutexLock sync.Mutex
 }
 
 // NewFileLockManager creates a new file lock manager
 func NewFileLockManager(logger *Logger) *FileLockManager {
 	return &FileLockManager{
-		locks:  make(map[string]*flock.Flock),
-		logger: logger,
+		locks:      make(map[string]*flock.Flock),
+		logger:     logger,
+		dirMutexes: make(map[string]*sync.Mutex),
 	}
+}
+
+// getOrCreateDirMutex safely retrieves or creates a mutex for a directory path
+func (flm *FileLockManager) getOrCreateDirMutex(dirPath string) *sync.Mutex {
+	flm.dirMutexLock.Lock()
+	defer flm.dirMutexLock.Unlock()
+
+	mutex, exists := flm.dirMutexes[dirPath]
+	if !exists {
+		mutex = &sync.Mutex{}
+		flm.dirMutexes[dirPath] = mutex
+	}
+	return mutex
+}
+
+// ensureLockDirExists creates a lock directory if it doesn't exist, with proper synchronization
+func (flm *FileLockManager) ensureLockDirExists(dirPath string) error {
+	// Get or create a mutex for this directory
+	dirMutex := flm.getOrCreateDirMutex(dirPath)
+
+	// Lock the directory mutex to prevent concurrent MkdirAll calls
+	dirMutex.Lock()
+	defer dirMutex.Unlock()
+
+	// Create the directory
+	if err := os.MkdirAll(dirPath, 0755); err != nil {
+		return fmt.Errorf("failed to create lock directory: %w", err)
+	}
+
+	return nil
 }
 
 // Lock acquires a lock on a file
 func (flm *FileLockManager) Lock(filePath string) error {
-	flm.mu.Lock()
-	defer flm.mu.Unlock()
-
 	// Create lock file path
 	lockFile := filePath + ".xrobocopy.lock"
 
-	// Ensure lock directory exists
+	// Ensure lock directory exists (with proper synchronization)
 	lockDir := filepath.Dir(lockFile)
-	if err := os.MkdirAll(lockDir, 0755); err != nil {
-		return fmt.Errorf("failed to create lock directory: %w", err)
+	if err := flm.ensureLockDirExists(lockDir); err != nil {
+		return err
 	}
+
+	// Now acquire the lock manager mutex for lock map operations
+	flm.mu.Lock()
+	defer flm.mu.Unlock()
 
 	// Create flock instance
 	fileLock := flock.New(lockFile)

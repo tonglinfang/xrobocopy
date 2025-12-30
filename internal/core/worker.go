@@ -45,6 +45,10 @@ type WorkerPool struct {
 	// Buffer pool for efficient memory reuse
 	bufferPool *sync.Pool
 
+	// Directory creation synchronization
+	dirMutexes    map[string]*sync.Mutex
+	dirMutexLock  sync.Mutex
+
 	// Dynamic worker management
 	workerCount     int
 	workerCountLock sync.RWMutex
@@ -64,6 +68,7 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 		logger:          logger,
 		workerCount:     config.Workers,
 		workerStopChans: make([]chan struct{}, 0),
+		dirMutexes:      make(map[string]*sync.Mutex),
 	}
 
 	// Initialize file lock manager
@@ -84,6 +89,36 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 	}
 
 	return wp
+}
+
+// getOrCreateDirMutex safely retrieves or creates a mutex for a directory path
+func (wp *WorkerPool) getOrCreateDirMutex(dirPath string) *sync.Mutex {
+	wp.dirMutexLock.Lock()
+	defer wp.dirMutexLock.Unlock()
+
+	mutex, exists := wp.dirMutexes[dirPath]
+	if !exists {
+		mutex = &sync.Mutex{}
+		wp.dirMutexes[dirPath] = mutex
+	}
+	return mutex
+}
+
+// ensureDirExists creates a directory if it doesn't exist, with proper synchronization
+func (wp *WorkerPool) ensureDirExists(dirPath string) error {
+	// Get or create a mutex for this directory
+	dirMutex := wp.getOrCreateDirMutex(dirPath)
+
+	// Lock the directory mutex to prevent concurrent MkdirAll calls
+	dirMutex.Lock()
+	defer dirMutex.Unlock()
+
+	// Create the directory
+	if err := os.MkdirAll(dirPath, 0755); err != nil {
+		return fmt.Errorf("failed to create directory: %w", err)
+	}
+
+	return nil
 }
 
 // Execute executes all file copy tasks
@@ -346,9 +381,9 @@ func (wp *WorkerPool) copyFile(task *FileTask) error {
 	}
 	defer wp.fileLockManager.Unlock(task.DestPath)
 
-	// Ensure destination directory exists
+	// Ensure destination directory exists (with proper synchronization)
 	destDir := filepath.Dir(task.DestPath)
-	if err := os.MkdirAll(destDir, 0755); err != nil {
+	if err := wp.ensureDirExists(destDir); err != nil {
 		return fmt.Errorf("failed to create destination directory: %w", err)
 	}
 
