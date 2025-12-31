@@ -9,6 +9,7 @@ A high-performance, resumable file copy tool inspired by Windows Robocopy, writt
 
 - **Adaptive worker scaling** - Automatically adjusts concurrency based on system performance
 - **Resumable transfers** - Chunk-level progress tracking with resume support after interruption
+- **Concurrent task support** - Run multiple xrobocopy instances simultaneously with different source/dest pairs
 - **Network optimization** - Bandwidth limiting, RTT monitoring, and intelligent retry strategies
 - **Cross-platform support** - Native binaries for Windows, Linux, and macOS (amd64 & arm64)
 - **Robocopy-compatible CLI** - Familiar syntax for easy migration from Windows Robocopy
@@ -105,7 +106,7 @@ For detailed architecture and design decisions, see [DESIGN.md](DESIGN.md).
 | `--workers, -w` | 0 (auto) | Number of concurrent workers (0 enables adaptive mode) |
 | `--chunk-size, -c` | 8MB | Chunk size for file operations |
 | `--adaptive, -a` | true | Enable adaptive worker scaling |
-| `--resume-db` | .xrobocopy/state.db | Resume state database path |
+| `--resume-db` | .xrobocopy/state-{hash}.db | Resume state database path (auto-generated per source/dest pair) |
 | `--include, -i` | none | Include file patterns (can specify multiple) |
 | `--exclude, -e` | none | Exclude file patterns (can specify multiple) |
 | `--retry` | 3 | Number of retry attempts |
@@ -124,6 +125,35 @@ When `--workers` is set to 0 (default), xrobocopy automatically:
 - Scales down workers when error rates exceed threshold
 
 Specifying a fixed worker count (e.g., `--workers 8`) disables adaptive mode.
+
+### Concurrent Task Execution
+
+xrobocopy supports running multiple instances concurrently with different source/destination pairs. Each task automatically uses a unique resume database based on the source and destination paths:
+
+```bash
+# Task 1: Copy project files
+xrobocopy /data/projects /backup/projects &
+
+# Task 2: Copy media files (runs concurrently)
+xrobocopy /data/media /backup/media &
+
+# Task 3: Copy documents (runs concurrently)
+xrobocopy /data/docs /backup/docs &
+
+# Wait for all tasks to complete
+wait
+```
+
+The resume database path is automatically generated using a hash of the source and destination paths:
+- `/data/projects` → `/backup/projects` uses `.xrobocopy/state-a1b2c3d4.db`
+- `/data/media` → `/backup/media` uses `.xrobocopy/state-e5f6g7h8.db`
+- `/data/docs` → `/backup/docs` uses `.xrobocopy/state-f9a0b1c2.db`
+
+**Key Benefits:**
+- **Automatic Resume**: If a task is interrupted, simply re-run the same command - it will automatically find and use the same database based on the source/dest paths
+- **No Manual Intervention**: You don't need to remember or specify `--resume-db` for resuming
+- **Concurrent Tasks**: Different source/dest pairs get different databases, preventing lock conflicts
+- **Manual Override**: You can still use `--resume-db /custom/path.db` if needed for special cases
 
 ## Building from Source
 

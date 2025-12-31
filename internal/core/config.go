@@ -4,6 +4,8 @@
 package core
 
 import (
+	"crypto/md5"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -111,6 +113,28 @@ func DefaultConfig() *Config {
 	}
 }
 
+// generateResumeDBPath generates a unique resume database path based on source and destination
+func generateResumeDBPath(source, dest string) (string, error) {
+	// Get absolute paths
+	absSource, err := filepath.Abs(source)
+	if err != nil {
+		return "", fmt.Errorf("failed to get absolute source path: %w", err)
+	}
+	absDest, err := filepath.Abs(dest)
+	if err != nil {
+		return "", fmt.Errorf("failed to get absolute destination path: %w", err)
+	}
+
+	// Generate hash from source and destination paths
+	// Use MD5 for simple and fast hash generation
+	hash := md5.Sum([]byte(absSource + "|" + absDest))
+	hashStr := hex.EncodeToString(hash[:])[:8] // Use first 8 characters
+
+	// Generate unique database filename
+	dbPath := filepath.Join(".xrobocopy", fmt.Sprintf("state-%s.db", hashStr))
+	return dbPath, nil
+}
+
 // Validate checks if the configuration is valid
 func (c *Config) Validate() error {
 	// Check required parameters
@@ -124,6 +148,16 @@ func (c *Config) Validate() error {
 	// Check if source exists
 	if _, err := os.Stat(c.Source); os.IsNotExist(err) {
 		return fmt.Errorf("source path does not exist: %s", c.Source)
+	}
+
+	// Generate unique resume DB path if using default
+	// This allows multiple concurrent xrobocopy instances with different source/dest pairs
+	if c.ResumeDB == ".xrobocopy/state.db" {
+		uniquePath, err := generateResumeDBPath(c.Source, c.Dest)
+		if err != nil {
+			return fmt.Errorf("failed to generate resume DB path: %w", err)
+		}
+		c.ResumeDB = uniquePath
 	}
 
 	// Check workers count

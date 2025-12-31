@@ -101,7 +101,9 @@ xrobocopy was created to address these limitations while maintaining Robocopy's 
   - Detect file changes (by comparing size/modTime)
   - Provide efficient lookup for partial transfers
   - Support atomic updates with batch flush
+  - Generate unique database path per source/dest pair for concurrent task support
 - **Dependencies**: BoltDB (embedded key-value store)
+- **Concurrent Tasks**: Each source/destination pair automatically gets a unique database file (`.xrobocopy/state-{hash}.db`) based on MD5 hash of absolute paths, preventing file lock conflicts when running multiple xrobocopy instances simultaneously
 
 #### Reporter (`internal/core/reporter.go`)
 - **Purpose**: Display progress and generate summary statistics
@@ -144,7 +146,7 @@ xrobocopy <source> <destination> [flags]
 | `--workers, -w` | int | 0 | Number of concurrent workers (0 = auto, enables adaptive mode) |
 | `--chunk-size, -c` | string | "8MB" | Chunk size for file operations (e.g., 8MB, 16KB) |
 | `--adaptive, -a` | bool | true | Enable adaptive worker scaling |
-| `--resume-db` | string | ".xrobocopy/state.db" | Resume state database path |
+| `--resume-db` | string | ".xrobocopy/state-{hash}.db" | Resume state database path (auto-generated per source/dest pair) |
 | `--resume-reset` | bool | false | Reset resume state and exit |
 | `--include, -i` | []string | nil | Include file patterns (glob syntax, can specify multiple) |
 | `--exclude, -e` | []string | nil | Exclude file patterns (glob syntax, can specify multiple) |
@@ -232,6 +234,23 @@ xrobocopy /source /dest --dry-run
 
 # Robocopy compatible syntax
 xrobocopy /source /dest /L
+```
+
+#### Concurrent Task Execution
+```bash
+# Run multiple tasks concurrently (each uses a unique resume database)
+xrobocopy /data/projects /backup/projects &
+xrobocopy /data/media /backup/media &
+xrobocopy /data/docs /backup/docs &
+wait
+
+# Each task automatically uses a different resume database:
+# - Task 1: .xrobocopy/state-a1b2c3d4.db
+# - Task 2: .xrobocopy/state-e5f6g7h8.db
+# - Task 3: .xrobocopy/state-f9a0b1c2.db
+
+# Manual resume database path still supported
+xrobocopy /source /dest --resume-db /custom/path.db
 ```
 
 ## 4. Implementation Details
