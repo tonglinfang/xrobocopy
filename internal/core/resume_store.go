@@ -43,9 +43,11 @@ func NewResumeStore(dbPath string, logger *Logger) (*ResumeStore, error) {
 		return nil, fmt.Errorf("failed to create resume DB directory: %w", err)
 	}
 
-	// Open BoltDB database
+	// Open BoltDB database with timeout
 	db, err := bolt.Open(dbPath, 0600, &bolt.Options{
-		Timeout: 1 * time.Second,
+		Timeout:      5 * time.Second,  // Increased timeout for production
+		NoGrowSync:   false,             // Ensure data integrity
+		FreelistType: bolt.FreelistArrayType, // Better for concurrent access
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to open resume database: %w", err)
@@ -248,7 +250,11 @@ func (rs *ResumeStore) NeedsResume(relativePath string, size int64, modTime time
 		} else {
 			rs.logger.Debug("File changed, will reset resume state: %s", relativePath)
 		}
-		rs.DeleteFileState(relativePath)
+		// Handle deletion error properly
+		if err := rs.DeleteFileState(relativePath); err != nil {
+			rs.logger.Error("Failed to delete resume state for %s: %v", relativePath, err)
+			// Continue anyway - will attempt full copy
+		}
 		return false
 	}
 

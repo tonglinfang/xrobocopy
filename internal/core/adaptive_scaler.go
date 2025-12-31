@@ -107,6 +107,13 @@ func (as *AdaptiveScaler) Stop() {
 
 // scalingLoop runs the scaling decision loop
 func (as *AdaptiveScaler) scalingLoop() {
+	// Add panic recovery for scaling loop
+	defer func() {
+		if r := recover(); r != nil {
+			as.logger.Error("Scaling loop panic recovered: %v", r)
+		}
+	}()
+
 	ticker := time.NewTicker(scalingEvaluationPeriod)
 	defer ticker.Stop()
 

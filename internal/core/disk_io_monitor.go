@@ -81,6 +81,13 @@ func (dm *DiskIOMonitor) Stop() {
 
 // monitorLoop runs the monitoring loop
 func (dm *DiskIOMonitor) monitorLoop() {
+	// Add panic recovery for monitoring loop
+	defer func() {
+		if r := recover(); r != nil {
+			dm.logger.Error("Disk I/O monitor loop panic recovered: %v", r)
+		}
+	}()
+
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 

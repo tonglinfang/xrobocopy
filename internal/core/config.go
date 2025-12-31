@@ -150,6 +150,38 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("source path does not exist: %s", c.Source)
 	}
 
+	// Validate SecureChannelType
+	switch c.SecureChannel {
+	case SecureChannelNone, SecureChannelTLS, SecureChannelSSH:
+		// Valid
+	default:
+		return fmt.Errorf("invalid secure channel type: %s (must be none, tls, or ssh)", c.SecureChannel)
+	}
+
+	// Validate VerifyMode
+	switch c.Verify {
+	case VerifyNone, VerifySize, VerifyHash:
+		// Valid
+	default:
+		return fmt.Errorf("invalid verify mode: %s (must be none, size, or hash)", c.Verify)
+	}
+
+	// Validate LogLevel
+	switch c.LogLevel {
+	case LogLevelInfo, LogLevelDebug:
+		// Valid
+	default:
+		return fmt.Errorf("invalid log level: %s (must be info or debug)", c.LogLevel)
+	}
+
+	// Validate ProgressMode
+	switch c.Progress {
+	case ProgressBar, ProgressSummary, ProgressQuiet:
+		// Valid
+	default:
+		return fmt.Errorf("invalid progress mode: %s (must be bar, summary, or quiet)", c.Progress)
+	}
+
 	// Generate unique resume DB path if using default
 	// This allows multiple concurrent xrobocopy instances with different source/dest pairs
 	if c.ResumeDB == ".xrobocopy/state.db" {
@@ -170,6 +202,10 @@ func (c *Config) Validate() error {
 		c.Workers = runtime.NumCPU()
 		c.AdaptiveMode = true
 	}
+	// Sanity check: ensure workers don't exceed reasonable limits
+	if c.Workers > 1024 {
+		return fmt.Errorf("workers count too high: %d (maximum: 1024)", c.Workers)
+	}
 
 	// Check chunk size
 	if c.ChunkSize <= 0 {
@@ -181,10 +217,20 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("chunk size must be at least 64KB, got: %d", c.ChunkSize)
 	}
 
+	// Maximum chunk size (1 GB) to prevent excessive memory usage
+	if c.ChunkSize > 1024*1024*1024 {
+		return fmt.Errorf("chunk size too large: %d (maximum: 1GB)", c.ChunkSize)
+	}
+
 	// Check retry parameters
 	if c.Retry < 0 {
 		return fmt.Errorf("retry count must be non-negative, got: %d", c.Retry)
 	}
+	// Reasonable retry limit
+	if c.Retry > 100 {
+		return fmt.Errorf("retry count too high: %d (maximum: 100)", c.Retry)
+	}
+
 	if c.RetryInterval < 0 {
 		return fmt.Errorf("retry interval must be non-negative, got: %v", c.RetryInterval)
 	}
@@ -196,6 +242,18 @@ func (c *Config) Validate() error {
 	// Check bandwidth limit
 	if c.BandwidthLimit < 0 {
 		return fmt.Errorf("bandwidth limit must be non-negative, got: %d", c.BandwidthLimit)
+	}
+
+	// Validate include/exclude patterns
+	for _, pattern := range c.Include {
+		if _, err := filepath.Match(pattern, "test"); err != nil {
+			return fmt.Errorf("invalid include pattern %s: %w", pattern, err)
+		}
+	}
+	for _, pattern := range c.Exclude {
+		if _, err := filepath.Match(pattern, "test"); err != nil {
+			return fmt.Errorf("invalid exclude pattern %s: %w", pattern, err)
+		}
 	}
 
 	// Ensure resume DB directory exists

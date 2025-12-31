@@ -24,7 +24,16 @@ const (
 	workerBatchDelay      = 5 * time.Second // Delay between worker batches
 	scalingCheckInterval  = 10 * time.Second // Interval for adaptive scaling checks
 	smallWorkerThreshold  = 10              // Threshold for small worker count (no batching)
+
+	// Directory mutex cache configuration
+	dirMutexMaxSize = 1000 // Maximum number of directory mutexes to cache
 )
+
+// dirMutexEntry holds a mutex and its last access time for LRU cleanup
+type dirMutexEntry struct {
+	mutex      *sync.Mutex
+	lastAccess int
+}
 
 // WorkerPool manages parallel file copy operations
 type WorkerPool struct {
@@ -46,8 +55,10 @@ type WorkerPool struct {
 	bufferPool *sync.Pool
 
 	// Directory creation synchronization
-	dirMutexes    map[string]*sync.Mutex
-	dirMutexLock  sync.Mutex
+	dirMutexes       map[string]*dirMutexEntry
+	dirMutexLock     sync.Mutex
+	dirMutexMaxSize  int
+	dirMutexAccessSeq int
 
 	// Dynamic worker management
 	workerCount     int
@@ -59,16 +70,18 @@ type WorkerPool struct {
 // NewWorkerPool creates a new worker pool
 func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter, netMonitor *NetworkMonitor, diskMonitor *DiskIOMonitor, scaler *AdaptiveScaler, logger *Logger) *WorkerPool {
 	wp := &WorkerPool{
-		config:          config,
-		resumeStore:     resumeStore,
-		reporter:        reporter,
-		netMonitor:      netMonitor,
-		diskMonitor:     diskMonitor,
-		scaler:          scaler,
-		logger:          logger,
-		workerCount:     config.Workers,
-		workerStopChans: make([]chan struct{}, 0),
-		dirMutexes:      make(map[string]*sync.Mutex),
+		config:            config,
+		resumeStore:       resumeStore,
+		reporter:          reporter,
+		netMonitor:        netMonitor,
+		diskMonitor:       diskMonitor,
+		scaler:            scaler,
+		logger:            logger,
+		workerCount:       config.Workers,
+		workerStopChans:   make([]chan struct{}, 0),
+		dirMutexes:        make(map[string]*dirMutexEntry),
+		dirMutexMaxSize:   dirMutexMaxSize,
+		dirMutexAccessSeq: 0,
 	}
 
 	// Initialize file lock manager
@@ -92,16 +105,73 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 }
 
 // getOrCreateDirMutex safely retrieves or creates a mutex for a directory path
+// Uses LRU eviction to prevent unbounded memory growth
 func (wp *WorkerPool) getOrCreateDirMutex(dirPath string) *sync.Mutex {
 	wp.dirMutexLock.Lock()
 	defer wp.dirMutexLock.Unlock()
 
-	mutex, exists := wp.dirMutexes[dirPath]
-	if !exists {
-		mutex = &sync.Mutex{}
-		wp.dirMutexes[dirPath] = mutex
+	// Increment access sequence
+	wp.dirMutexAccessSeq++
+
+	entry, exists := wp.dirMutexes[dirPath]
+	if exists {
+		// Update last access time
+		entry.lastAccess = wp.dirMutexAccessSeq
+		return entry.mutex
 	}
+
+	// Create new mutex entry
+	mutex := &sync.Mutex{}
+	wp.dirMutexes[dirPath] = &dirMutexEntry{
+		mutex:      mutex,
+		lastAccess: wp.dirMutexAccessSeq,
+	}
+
+	// Perform LRU cleanup if cache is too large
+	if len(wp.dirMutexes) > wp.dirMutexMaxSize {
+		wp.cleanupOldDirMutexes()
+	}
+
 	return mutex
+}
+
+// cleanupOldDirMutexes removes least recently used directory mutexes
+// Must be called with dirMutexLock held
+func (wp *WorkerPool) cleanupOldDirMutexes() {
+	// Remove 20% of entries (oldest first)
+	toRemove := wp.dirMutexMaxSize / 5
+
+	// Find the oldest entries
+	type entry struct {
+		path       string
+		lastAccess int
+	}
+	var entries []entry
+	for path, mutexEntry := range wp.dirMutexes {
+		entries = append(entries, entry{path: path, lastAccess: mutexEntry.lastAccess})
+	}
+
+	// Sort by lastAccess (oldest first)
+	// Simple selection of oldest entries
+	if len(entries) > toRemove {
+		// Find minimum lastAccess threshold
+		minAccess := entries[0].lastAccess
+		for i := 1; i < toRemove && i < len(entries); i++ {
+			if entries[i].lastAccess < minAccess {
+				minAccess = entries[i].lastAccess
+			}
+		}
+
+		// Remove entries older than or equal to threshold
+		removed := 0
+		for path, mutexEntry := range wp.dirMutexes {
+			if mutexEntry.lastAccess <= minAccess && removed < toRemove {
+				delete(wp.dirMutexes, path)
+				removed++
+			}
+		}
+		wp.logger.Debug("Cleaned up %d old directory mutexes", removed)
+	}
 }
 
 // ensureDirExists creates a directory if it doesn't exist, with proper synchronization
@@ -142,12 +212,31 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 	// Create error channel
 	errChan := make(chan error, errorChannelBuffer)
 
-	// Start task feeder goroutine
+	// Track if task channel is closed to prevent double-close panic
+	taskChanClosed := false
+	var taskChanMutex sync.Mutex
+
+	// Start task feeder goroutine with panic recovery
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				wp.logger.Error("Task feeder panic recovered: %v", r)
+			}
+			taskChanMutex.Lock()
+			if !taskChanClosed {
+				close(taskChan)
+				taskChanClosed = true
+			}
+			taskChanMutex.Unlock()
+		}()
+
 		for _, task := range tasks {
-			taskChan <- task
+			select {
+			case taskChan <- task:
+			case <-ctx.Done():
+				return
+			}
 		}
-		close(taskChan)
 	}()
 
 	// Start initial workers with gradual warm-up to avoid connection burst
@@ -172,15 +261,21 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 	case <-ctx.Done():
 		// Context cancelled, signal workers to stop
 		wp.logger.Info("Copy operation cancelled")
-		// Close task channel to signal workers
-		close(taskChan)
-		// Wait for workers to finish their current tasks
+		// Wait for workers to finish their current tasks gracefully
 		wp.workersWg.Wait()
 	}
 
 	if wp.config.AdaptiveMode {
 		close(scalingDone)
 	}
+
+	// Ensure task channel is closed
+	taskChanMutex.Lock()
+	if !taskChanClosed {
+		close(taskChan)
+		taskChanClosed = true
+	}
+	taskChanMutex.Unlock()
 
 	close(errChan)
 
@@ -268,6 +363,13 @@ func (wp *WorkerPool) startWorker(ctx context.Context, workerID int, taskChan <-
 
 // monitorAndScale monitors system performance and adjusts worker count
 func (wp *WorkerPool) monitorAndScale(ctx context.Context, taskChan <-chan *FileTask, errChan chan<- error, done <-chan struct{}) {
+	// Add panic recovery for monitoring goroutine
+	defer func() {
+		if r := recover(); r != nil {
+			wp.logger.Error("Monitor and scale panic recovered: %v", r)
+		}
+	}()
+
 	ticker := time.NewTicker(scalingCheckInterval)
 	defer ticker.Stop()
 
@@ -316,13 +418,9 @@ func (wp *WorkerPool) monitorAndScale(ctx context.Context, taskChan <-chan *File
 				wp.workerCountLock.Unlock()
 
 				// Close channels outside the lock to avoid holding lock during channel operations
+				// Use safe channel close to prevent panic
 				for _, ch := range chansToClose {
-					select {
-					case <-ch:
-						// Already closed
-					default:
-						close(ch)
-					}
+					wp.safeCloseStopChan(ch)
 				}
 
 				wp.scaler.SetCurrentWorkers(targetWorkers)
@@ -331,12 +429,43 @@ func (wp *WorkerPool) monitorAndScale(ctx context.Context, taskChan <-chan *File
 
 		case <-done:
 			return
+		case <-ctx.Done():
+			return
 		}
+	}
+}
+
+// safeCloseStopChan safely closes a stop channel without panicking
+func (wp *WorkerPool) safeCloseStopChan(ch chan struct{}) {
+	defer func() {
+		if r := recover(); r != nil {
+			wp.logger.Debug("Recovered from panic while closing stop channel: %v", r)
+		}
+	}()
+
+	select {
+	case <-ch:
+		// Already closed
+	default:
+		close(ch)
 	}
 }
 
 // worker processes file tasks
 func (wp *WorkerPool) worker(ctx context.Context, workerID int, taskChan <-chan *FileTask, errChan chan<- error, stopCh <-chan struct{}) {
+	// Add panic recovery to prevent worker crashes from affecting other workers
+	defer func() {
+		if r := recover(); r != nil {
+			wp.logger.Error("Worker %d panic recovered: %v", workerID, r)
+			// Try to send error to error channel if possible
+			select {
+			case errChan <- fmt.Errorf("worker %d panic: %v", workerID, r):
+			default:
+				// Error channel full, log only
+			}
+		}
+	}()
+
 	wp.logger.Debug("Worker %d started", workerID)
 
 	for {
@@ -354,7 +483,12 @@ func (wp *WorkerPool) worker(ctx context.Context, workerID int, taskChan <-chan 
 			if err := wp.copyFile(task); err != nil {
 				wp.logger.Error("Worker %d failed to copy %s: %v", workerID, task.RelativePath, err)
 				wp.reporter.FileFailed(task, err)
-				errChan <- err
+				// Try to send error, but don't block if channel is full
+				select {
+				case errChan <- err:
+				default:
+					wp.logger.Error("Error channel full, dropping error for %s", task.RelativePath)
+				}
 			} else {
 				wp.logger.Debug("Worker %d completed: %s", workerID, task.RelativePath)
 				wp.reporter.FileComplete(task)

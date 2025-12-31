@@ -167,7 +167,10 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 		if !p.verifyDestinationFile(destPath, info.Size()) {
 			p.logger.Debug("Destination file integrity check failed for %s, will restart copy", relativePath)
 			// Reset resume state and do full copy
-			p.resumeStore.DeleteFileState(relativePath)
+			if err := p.resumeStore.DeleteFileState(relativePath); err != nil {
+				p.logger.Error("Failed to delete resume state for %s: %v", relativePath, err)
+				// Continue anyway, will do full copy
+			}
 			isResume = false
 			task.IsResume = false
 			task.Chunks = p.calculateAllChunks(info.Size())

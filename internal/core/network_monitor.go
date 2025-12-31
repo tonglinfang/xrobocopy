@@ -79,6 +79,13 @@ func (nm *NetworkMonitor) Stop() {
 
 // monitorLoop runs the monitoring loop
 func (nm *NetworkMonitor) monitorLoop() {
+	// Add panic recovery for monitoring loop
+	defer func() {
+		if r := recover(); r != nil {
+			nm.logger.Error("Network monitor loop panic recovered: %v", r)
+		}
+	}()
+
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 
