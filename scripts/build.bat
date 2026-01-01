@@ -5,7 +5,7 @@ REM Change to project root directory (parent of scripts)
 cd /d "%~dp0.."
 
 set APP_NAME=xrobocopy
-set VERSION=1.4.1
+set VERSION=1.4.2
 
 REM Get Git commit hash (short)
 for /f %%i in ('git rev-parse --short HEAD 2^>nul') do set COMMIT=%%i
