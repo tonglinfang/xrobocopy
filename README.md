@@ -1,7 +1,8 @@
 # xrobocopy
 
-**Version:** 1.3.4
+**Version:** 1.4.2
 **Author:** Cani
+**License:** OpenSource
 
 A high-performance, resumable file copy tool inspired by Windows Robocopy, written in Go.
 
@@ -47,12 +48,15 @@ Download pre-built binaries for your platform:
 
 ## Quick Start
 
-### Display Version
+### Display Version and Build Information
 
 ```bash
+# Display version (short format)
 xrobocopy --version
-xrobocopy -v
-xrobocopy /VERSION  # Robocopy compatible
+xrobocopy version
+
+# Display complete application signature
+xrobocopy banner
 ```
 
 ### Basic Usage
@@ -163,11 +167,26 @@ See [scripts/README.md](scripts/README.md) for detailed build instructions and t
 
 The project uses cross-platform build scripts with automatic version injection:
 
-- **Version**: Extracted from `internal/core/config.go`
+- **Configuration**: All build metadata (version, author, license, homepage) is centralized in `.buildinfo`
 - **Commit**: Automatically obtained from `git rev-parse --short HEAD`
 - **Build Date**: ISO 8601 format timestamp
+- **Signature**: Build scripts automatically inject author, license, and homepage information
 
 All binaries are output to the `bin/` directory in the project root.
+
+### Dependency Management
+
+If you encounter cross-platform build errors (especially when building on Windows for Linux/macOS targets), run the dependency update script:
+
+```bash
+# Linux/macOS
+./scripts/fix_deps.sh
+
+# Windows
+scripts\fix_deps.bat
+```
+
+This updates critical system libraries (`golang.org/x/sys`, `golang.org/x/net`, etc.) required for cross-platform compilation.
 
 ## License
 

@@ -1,17 +1,49 @@
 #!/bin/bash
 set -e
 
-APP_NAME="xrobocopy"
-VERSION="1.4.0"
+# Change to project root (parent of scripts directory)
+cd "$(dirname "$0")/.."
 
+# ===== LOAD SIGNATURE CONFIGURATION =====
+if [ -f .buildinfo ]; then
+    # Source the configuration file (skip comments and empty lines)
+    while IFS='=' read -r key value; do
+        # Skip comments and empty lines
+        if [[ ! "$key" =~ ^#.* ]] && [ -n "$key" ]; then
+            # Remove leading/trailing whitespace
+            key=$(echo "$key" | xargs)
+            value=$(echo "$value" | xargs)
+            # Export the variable
+            export "$key=$value"
+        fi
+    done < .buildinfo
+else
+    echo "ERROR: .buildinfo not found. Please create it with signature information."
+    exit 1
+fi
+
+# ===== DEPENDENCY CHECK =====
+echo "Checking dependencies..."
+if ! go mod download 2>/dev/null; then
+    echo "ERROR: Failed to download dependencies"
+    exit 1
+fi
+
+if ! go list -m all > /dev/null 2>&1; then
+    echo "ERROR: Dependency resolution failed"
+    echo "HINT: Run './scripts/fix_deps.sh' to update critical dependencies"
+    exit 1
+fi
+
+# ===== BUILD CONFIGURATION =====
 # Get Git commit hash (short)
 COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "none")
 
 # Get build date in ISO 8601 format
 DATE=$(date -u +%Y-%m-%d)
 
-# Build ldflags for version injection
-LDFLAGS="-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE"
+# Build ldflags for version injection (including signature info)
+LDFLAGS="-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE -X main.author=$AUTHOR -X main.license=$LICENSE -X main.homepage=$HOMEPAGE"
 
 echo "Building $APP_NAME v$VERSION (commit: $COMMIT, date: $DATE)"
 echo "=================================================="

@@ -1,0 +1,9 @@
+# .buildinfo - Build signature configuration
+# This file is sourced by all build scripts to maintain consistency
+# Do NOT duplicate these values in build scripts
+
+APP_NAME=xrobocopy
+VERSION=1.4.3
+AUTHOR=Cani
+LICENSE=OpenSource
+HOMEPAGE=https://github.com/cani/xrobocopy

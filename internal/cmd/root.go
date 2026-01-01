@@ -18,6 +18,11 @@ var (
 	version string
 	commit  string
 	date    string
+
+	// Signature information (set by main package)
+	appAuthor   string
+	appLicense  string
+	appHomepage string
 )
 
 // rootCmd represents the base command
@@ -50,6 +55,21 @@ func SetVersionInfo(v, c, d string) {
 	date = d
 	rootCmd.Version = fmt.Sprintf("%s (commit: %s, built: %s)", version, commit, date)
 }
+
+// SetSignature sets the application signature information
+func SetSignature(author, license, homepage string) {
+	appAuthor = author
+	appLicense = license
+	appHomepage = homepage
+}
+
+// Getter functions for version and signature info
+func GetVersion() string   { return version }
+func GetCommit() string    { return commit }
+func GetBuildDate() string { return date }
+func GetAuthor() string    { return appAuthor }
+func GetLicense() string   { return appLicense }
+func GetHomepage() string  { return appHomepage }
 
 // Execute runs the root command
 func Execute() error {

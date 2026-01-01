@@ -4,9 +4,37 @@ setlocal enabledelayedexpansion
 REM Change to project root directory (parent of scripts)
 cd /d "%~dp0.."
 
-set APP_NAME=xrobocopy
-set VERSION=1.4.2
+REM ===== LOAD SIGNATURE CONFIGURATION =====
+if not exist .buildinfo (
+    echo ERROR: .buildinfo not found. Please create it with signature information.
+    exit /b 1
+)
 
+REM Parse .buildinfo file (simple key=value format)
+for /f "usebackq tokens=1,* delims==" %%a in (.buildinfo) do (
+    set "line=%%a"
+    REM Skip comments and empty lines
+    if not "!line:~0,1!"=="#" if not "%%a"=="" (
+        set "%%a=%%b"
+    )
+)
+
+REM ===== DEPENDENCY CHECK =====
+echo Checking dependencies...
+go mod download >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Failed to download dependencies
+    exit /b 1
+)
+
+go list -m all >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Dependency resolution failed
+    echo HINT: Run 'scripts\fix_deps.bat' to update critical dependencies
+    exit /b 1
+)
+
+REM ===== BUILD CONFIGURATION =====
 REM Get Git commit hash (short)
 for /f %%i in ('git rev-parse --short HEAD 2^>nul') do set COMMIT=%%i
 if not defined COMMIT set COMMIT=none
@@ -14,8 +42,8 @@ if not defined COMMIT set COMMIT=none
 REM Get build date in ISO 8601 format using PowerShell
 for /f %%i in ('powershell -Command "Get-Date -Format 'yyyy-MM-dd'"') do set DATE=%%i
 
-REM Build ldflags for version injection
-set LDFLAGS=-X main.version=%VERSION% -X main.commit=%COMMIT% -X main.date=%DATE%
+REM Build ldflags for version injection (including signature info)
+set LDFLAGS=-X main.version=%VERSION% -X main.commit=%COMMIT% -X main.date=%DATE% -X main.author=%AUTHOR% -X main.license=%LICENSE% -X main.homepage=%HOMEPAGE%
 
 echo Building %APP_NAME% v%VERSION% (commit: %COMMIT%, date: %DATE%)
 echo ==================================================
