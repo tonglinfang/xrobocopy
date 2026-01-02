@@ -3,7 +3,6 @@
 # Do NOT duplicate these values in build scripts
 
 APP_NAME=xrobocopy
-VERSION=1.4.3
+VERSION=1.4.4
 AUTHOR=Cani
-LICENSE=OpenSource
-HOMEPAGE=https://github.com/cani/xrobocopy
+LICENSE=MIT

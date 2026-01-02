@@ -14,6 +14,7 @@ var versionCmd = &cobra.Command{
 		fmt.Printf("xrobocopy version %s\n", version)
 		fmt.Printf("  commit: %s\n", commit)
 		fmt.Printf("  built:  %s\n", date)
+		fmt.Printf("  author: %s\n", appAuthor)
 	},
 }
 

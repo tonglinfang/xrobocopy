@@ -66,6 +66,7 @@ for %%p in (%platforms%) do (
         )
 
         echo Building for %%a/%%b...
+        set CGO_ENABLED=0
         set GOOS=%%a
         set GOARCH=%%b
         go build -ldflags "%LDFLAGS%" -o "!OUTPUT!" ./cmd/%APP_NAME%
