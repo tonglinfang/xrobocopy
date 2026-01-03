@@ -36,6 +36,5 @@ func printBanner() {
 	fmt.Printf("  Built       %s\n", GetBuildDate())
 	fmt.Printf("  Author      %s\n", GetAuthor())
 	fmt.Printf("  License     %s\n", GetLicense())
-	fmt.Printf("  Homepage    %s\n", GetHomepage())
 	fmt.Printf("\n")
 }

@@ -43,7 +43,7 @@ COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo "none")
 DATE=$(date -u +%Y-%m-%d)
 
 # Build ldflags for version injection (including signature info)
-LDFLAGS="-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE -X main.author=$AUTHOR -X main.license=$LICENSE -X main.homepage=$HOMEPAGE"
+LDFLAGS="-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE -X main.author=$AUTHOR -X main.license=$LICENSE"
 
 echo "Building $APP_NAME v$VERSION (commit: $COMMIT, date: $DATE)"
 echo "=================================================="

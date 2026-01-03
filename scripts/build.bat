@@ -43,7 +43,7 @@ REM Get build date in ISO 8601 format using PowerShell
 for /f %%i in ('powershell -Command "Get-Date -Format 'yyyy-MM-dd'"') do set DATE=%%i
 
 REM Build ldflags for version injection (including signature info)
-set LDFLAGS=-X main.version=%VERSION% -X main.commit=%COMMIT% -X main.date=%DATE% -X main.author=%AUTHOR% -X main.license=%LICENSE% -X main.homepage=%HOMEPAGE%
+set LDFLAGS=-X main.version=%VERSION% -X main.commit=%COMMIT% -X main.date=%DATE% -X main.author=%AUTHOR% -X main.license=%LICENSE%
 
 echo Building %APP_NAME% v%VERSION% (commit: %COMMIT%, date: %DATE%)
 echo ==================================================

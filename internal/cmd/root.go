@@ -22,7 +22,6 @@ var (
 	// Signature information (set by main package)
 	appAuthor   string
 	appLicense  string
-	appHomepage string
 )
 
 // rootCmd represents the base command
@@ -58,10 +57,9 @@ func SetVersionInfo(v, c, d, a string) {
 }
 
 // SetSignature sets the application signature information
-func SetSignature(author, license, homepage string) {
+func SetSignature(author, license string) {
 	appAuthor = author
 	appLicense = license
-	appHomepage = homepage
 }
 
 // Getter functions for version and signature info
@@ -70,7 +68,6 @@ func GetCommit() string    { return commit }
 func GetBuildDate() string { return date }
 func GetAuthor() string    { return appAuthor }
 func GetLicense() string   { return appLicense }
-func GetHomepage() string  { return appHomepage }
 
 // Execute runs the root command
 func Execute() error {
