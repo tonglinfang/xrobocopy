@@ -69,7 +69,7 @@ for %%p in (%platforms%) do (
         set CGO_ENABLED=0
         set GOOS=%%a
         set GOARCH=%%b
-        go build -ldflags "%LDFLAGS%" -o "!OUTPUT!" ./cmd/%APP_NAME%
+        go build %BUILD_FLAGS% -ldflags "%LDFLAGS%" -o "!OUTPUT!" ./cmd/%APP_NAME%
 
         if !errorlevel! equ 0 (
             echo   [32m√[0m !OUTPUT!

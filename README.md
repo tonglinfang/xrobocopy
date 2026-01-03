@@ -1,6 +1,6 @@
 # xrobocopy
 
-**Version:** 1.4.2
+**Version:** 1.4.4
 **Author:** Cani
 **License:** OpenSource
 

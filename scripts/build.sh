@@ -70,7 +70,7 @@ for platform in "${platforms[@]}"; do
     fi
 
     echo "Building for $GOOS/$GOARCH..."
-    CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build -ldflags "$LDFLAGS" -o "$OUTPUT" ./cmd/$APP_NAME
+    CGO_ENABLED=0 GOOS=$GOOS GOARCH=$GOARCH go build ${BUILD_FLAGS} -ldflags "$LDFLAGS" -o "$OUTPUT" ./cmd/$APP_NAME
 
     if [ $? -eq 0 ]; then
         echo "  ✓ $OUTPUT"
