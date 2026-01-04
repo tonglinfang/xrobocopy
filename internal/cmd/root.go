@@ -22,6 +22,9 @@ var (
 	// Signature information (set by main package)
 	appAuthor   string
 	appLicense  string
+
+	// quietMode suppresses the application signature banner
+	quietMode bool
 )
 
 // rootCmd represents the base command
@@ -41,6 +44,12 @@ Features:
   - Robocopy-compatible command syntax`,
 	Args: cobra.MinimumNArgs(2),
 	RunE: runCopy,
+	PersistentPreRun: func(cmd *cobra.Command, args []string) {
+		// Display concise signature if not in quiet mode and not running the banner/version command
+		if !quietMode && cmd.Name() != "banner" && cmd.Name() != "version" {
+			fmt.Printf("%s v%s | Author: %s\n", cmd.Root().Name(), version, appAuthor)
+		}
+	},
 	// Disable default completion command
 	CompletionOptions: cobra.CompletionOptions{
 		DisableDefaultCmd: true,
@@ -82,6 +91,9 @@ func Execute() error {
 }
 
 func init() {
+	// Global flags
+	rootCmd.PersistentFlags().BoolVarP(&quietMode, "quiet", "q", false, "Suppress signature output")
+
 	// Performance flags
 	rootCmd.Flags().IntP("workers", "w", 0, "Number of concurrent workers (0 = auto-detect, enables adaptive mode)")
 	rootCmd.Flags().StringP("chunk-size", "c", "8MB", "Chunk size for file operations (e.g., 8MB, 16KB)")
