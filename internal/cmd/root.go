@@ -10,7 +10,7 @@ import (
 	"syscall"
 
 	"github.com/spf13/cobra"
-	"xrobocopy/internal/core"
+	"github.com/tonglinfang/scripttools/xrobocopy/internal/core"
 )
 
 var (
@@ -57,19 +57,17 @@ Features:
 }
 
 // SetVersionInfo sets the version information from build-time variables
-func SetVersionInfo(v, c, d, a string) {
+func SetVersionInfo(v, c, d, a, l string) {
 	version = v
 	commit = c
 	date = d
 	appAuthor = a
+	appLicense = l
 	rootCmd.Version = fmt.Sprintf("%s (commit %s, built %s, by %s)", version, commit, date, appAuthor)
 }
 
 // SetSignature sets the application signature information
-func SetSignature(author, license string) {
-	appAuthor = author
-	appLicense = license
-}
+
 
 // Getter functions for version and signature info
 func GetVersion() string   { return version }

@@ -1,4 +1,4 @@
-module xrobocopy
+module github.com/tonglinfang/scripttools/xrobocopy
 
 go 1.24.0
 

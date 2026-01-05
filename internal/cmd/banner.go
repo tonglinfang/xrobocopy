@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"fmt"
-	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -20,21 +19,7 @@ func init() {
 	rootCmd.AddCommand(bannerCmd)
 }
 
-// printBanner displays the application signature in a modern minimalist style
+// printBanner displays the application signature in the standard concise format
 func printBanner() {
-	appName := strings.ToUpper(rootCmd.Use)
-	// Extract just the command name (before first space)
-	if idx := strings.Index(appName, " "); idx > 0 {
-		appName = appName[:idx]
-	}
-
-	fmt.Printf("\n")
-	fmt.Printf("  %s\n", appName)
-	fmt.Printf("  %s\n\n", strings.Repeat("─", len(appName)))
-	fmt.Printf("  Version     %s\n", GetVersion())
-	fmt.Printf("  Commit      %s\n", GetCommit())
-	fmt.Printf("  Built       %s\n", GetBuildDate())
-	fmt.Printf("  Author      %s\n", GetAuthor())
-	fmt.Printf("  License     %s\n", GetLicense())
-	fmt.Printf("\n")
+	fmt.Printf("%s v%s | Author: %s\n", rootCmd.Name(), GetVersion(), GetAuthor())
 }
