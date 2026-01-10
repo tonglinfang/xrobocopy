@@ -21,5 +21,5 @@ func init() {
 
 // printBanner displays the application signature in the standard concise format
 func printBanner() {
-	fmt.Printf("%s v%s | Author: %s\n", rootCmd.Name(), GetVersion(), GetAuthor())
+	fmt.Printf("%s v%s | Author: %s | License: %s\n", rootCmd.Name(), GetVersion(), GetAuthor(), GetLicense())
 }

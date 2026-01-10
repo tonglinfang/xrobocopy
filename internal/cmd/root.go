@@ -47,7 +47,7 @@ Features:
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Display concise signature if not in quiet mode and not running the banner/version command
 		if !quietMode && cmd.Name() != "banner" && cmd.Name() != "version" {
-			fmt.Printf("%s v%s | Author: %s\n", cmd.Root().Name(), version, appAuthor)
+			fmt.Printf("%s v%s | Author: %s | License: %s\n", cmd.Root().Name(), version, appAuthor, appLicense)
 		}
 	},
 	// Disable default completion command
@@ -63,11 +63,8 @@ func SetVersionInfo(v, c, d, a, l string) {
 	date = d
 	appAuthor = a
 	appLicense = l
-	rootCmd.Version = fmt.Sprintf("%s (commit %s, built %s, by %s)", version, commit, date, appAuthor)
+	rootCmd.Version = fmt.Sprintf("%s %s (commit %s, built %s, by %s, license %s)", rootCmd.Name(), version, commit, date, appAuthor, appLicense)
 }
-
-// SetSignature sets the application signature information
-
 
 // Getter functions for version and signature info
 func GetVersion() string   { return version }

@@ -3,7 +3,7 @@
 set -e  # Exit on error
 
 # Ensure we are in the project root
-cd "$(dirname "$0")કર્"
+cd "$(dirname "$0")/.."
 
 # ===== LOAD SIGNATURE CONFIGURATION =====
 if [ -f .buildinfo ]; then
