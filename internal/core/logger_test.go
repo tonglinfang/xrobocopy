@@ -3,7 +3,6 @@ package core
 import (
 	"bytes"
 	"log"
-	"strings"
 	"testing"
 )
 

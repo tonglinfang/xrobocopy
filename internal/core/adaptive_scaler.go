@@ -241,43 +241,51 @@ func (as *AdaptiveScaler) evaluateAndScale() {
 	}
 }
 
+// clampScore ensures score is within [0, 1] range
+func clampScore(score float64) float64 {
+	if score < 0 {
+		return 0
+	}
+	if score > 1 {
+		return 1
+	}
+	return score
+}
+
 // evaluateNetworkScore evaluates network performance (0.0 = poor, 1.0 = excellent)
 func (as *AdaptiveScaler) evaluateNetworkScore(metrics NetworkMetrics) float64 {
 	score := 1.0
 
 	// High RTT reduces score
-	if metrics.RTT > 1*time.Second {
+	switch {
+	case metrics.RTT > 1*time.Second:
 		score -= 0.5
-	} else if metrics.RTT > 500*time.Millisecond {
+	case metrics.RTT > 500*time.Millisecond:
 		score -= 0.3
-	} else if metrics.RTT > 200*time.Millisecond {
+	case metrics.RTT > 200*time.Millisecond:
 		score -= 0.1
 	}
 
 	// High error rate reduces score significantly
-	if metrics.ErrorRate > 0.2 {
+	switch {
+	case metrics.ErrorRate > 0.2:
 		score -= 0.6
-	} else if metrics.ErrorRate > 0.1 {
+	case metrics.ErrorRate > 0.1:
 		score -= 0.4
-	} else if metrics.ErrorRate > 0.05 {
+	case metrics.ErrorRate > 0.05:
 		score -= 0.2
 	}
 
 	// Low throughput reduces score
-	if metrics.Throughput > 0 {
-		// If throughput is very low, reduce score
-		if metrics.Throughput < 1024*1024 { // < 1 MB/s
+	if metrics.Throughput > 0 && metrics.Throughput < 5*1024*1024 {
+		if metrics.Throughput < 1024*1024 {
 			score -= 0.3
-		} else if metrics.Throughput < 5*1024*1024 { // < 5 MB/s
+		} else {
 			score -= 0.1
 		}
 	}
 
-	if score < 0 {
-		score = 0
-	}
-
-	return score
+	return clampScore(score)
 }
 
 // evaluateDiskScore evaluates disk I/O performance (0.0 = poor, 1.0 = excellent)
@@ -286,58 +294,54 @@ func (as *AdaptiveScaler) evaluateDiskScore(metrics DiskIOMetrics, utilization f
 
 	// High latency reduces score
 	avgLatency := (metrics.ReadLatency + metrics.WriteLatency) / 2
-	if avgLatency > 200*time.Millisecond {
+	switch {
+	case avgLatency > 200*time.Millisecond:
 		score -= 0.5
-	} else if avgLatency > 100*time.Millisecond {
+	case avgLatency > 100*time.Millisecond:
 		score -= 0.3
-	} else if avgLatency > 50*time.Millisecond {
+	case avgLatency > 50*time.Millisecond:
 		score -= 0.1
 	}
 
 	// High queue depth reduces score
-	if metrics.QueueDepth > 64 {
+	switch {
+	case metrics.QueueDepth > 64:
 		score -= 0.5
-	} else if metrics.QueueDepth > 32 {
+	case metrics.QueueDepth > 32:
 		score -= 0.3
-	} else if metrics.QueueDepth > 16 {
+	case metrics.QueueDepth > 16:
 		score -= 0.1
 	}
 
 	// High utilization reduces score
-	if utilization > 90 {
+	switch {
+	case utilization > 90:
 		score -= 0.4
-	} else if utilization > 75 {
+	case utilization > 75:
 		score -= 0.2
-	} else if utilization > 60 {
+	case utilization > 60:
 		score -= 0.1
 	}
 
-	if score < 0 {
-		score = 0
-	}
-
-	return score
+	return clampScore(score)
 }
 
 // evaluateCPUScore evaluates CPU availability (0.0 = overloaded, 1.0 = plenty available)
 func (as *AdaptiveScaler) evaluateCPUScore() float64 {
-	// Get number of CPUs
-	numCPU := runtime.NumCPU()
+	ratio := float64(as.currentWorkers) / float64(runtime.NumCPU())
 
-	// If we're using more workers than CPUs, reduce score
-	ratio := float64(as.currentWorkers) / float64(numCPU)
-
-	if ratio > 4.0 {
+	switch {
+	case ratio > 4.0:
 		return 0.2
-	} else if ratio > 3.0 {
+	case ratio > 3.0:
 		return 0.4
-	} else if ratio > 2.0 {
+	case ratio > 2.0:
 		return 0.6
-	} else if ratio > 1.5 {
+	case ratio > 1.5:
 		return 0.8
+	default:
+		return 1.0
 	}
-
-	return 1.0
 }
 
 // GetTargetWorkers returns the target number of workers

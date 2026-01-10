@@ -57,13 +57,14 @@ Features:
 }
 
 // SetVersionInfo sets the version information from build-time variables
-func SetVersionInfo(v, c, d, a, l string) {
-	version = v
-	commit = c
-	date = d
-	appAuthor = a
-	appLicense = l
-	rootCmd.Version = fmt.Sprintf("%s %s (commit %s, built %s, by %s, license %s)", rootCmd.Name(), version, commit, date, appAuthor, appLicense)
+func SetVersionInfo(ver, commitHash, buildDate, author, license string) {
+	version = ver
+	commit = commitHash
+	date = buildDate
+	appAuthor = author
+	appLicense = license
+	rootCmd.Version = fmt.Sprintf("%s %s (commit %s, built %s, by %s, license %s)",
+		rootCmd.Name(), version, commit, date, appAuthor, appLicense)
 }
 
 // Getter functions for version and signature info

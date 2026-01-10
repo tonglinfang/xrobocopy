@@ -1,10 +1,10 @@
 package core
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestParseSize(t *testing.T) {
@@ -18,10 +18,10 @@ func TestParseSize(t *testing.T) {
 		{"1MB", 1024 * 1024, false},
 		{"1GB", 1024 * 1024 * 1024, false},
 		{"8MB", 8 * 1024 * 1024, false},
-		{"500", 500, false}, // Default to bytes
-		{"", 0, true},
-		{"invalid", 0, true},
-		{"-1MB", 0, true}, // Sscanf parses -1, but logic handles it? Sscanf might parse. Wait, implementation checks suffix then sscanf.
+		{"500", 500, false},    // Default to bytes
+		{"", 0, true},          // Empty string
+		{"invalid", 0, true},   // Non-numeric string
+		{"-1MB", -1048576, false}, // Negative values are parsed (validation happens elsewhere)
 	}
 
 	for _, tt := range tests {

@@ -23,11 +23,11 @@ func ParseRobocopyArgs() (*Config, error) {
 	// Check for help and version flags (support multiple formats)
 	for _, arg := range args {
 		upperArg := strings.ToUpper(arg)
-		if upperArg == "/?" || upperArg == "/HELP" || arg == "--help" || arg == "-h" || arg == "-?" {
+		switch {
+		case upperArg == "/?" || upperArg == "/HELP" || arg == "--help" || arg == "-h" || arg == "-?":
 			PrintRobocopyUsage()
 			os.Exit(0)
-		}
-		if upperArg == "/VERSION" || arg == "--version" || arg == "-v" {
+		case upperArg == "/VERSION" || arg == "--version" || arg == "-v":
 			PrintVersion()
 			os.Exit(0)
 		}
@@ -76,32 +76,32 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 	// Handle GNU-style options (--help, --version)
 	if strings.HasPrefix(arg, "--") {
 		longOpt := strings.TrimPrefix(arg, "--")
-		if longOpt == "help" {
+		switch longOpt {
+		case "help":
 			PrintRobocopyUsage()
 			os.Exit(0)
-		}
-		if longOpt == "version" {
+		case "version":
 			PrintVersion()
 			os.Exit(0)
+		default:
+			fmt.Fprintf(os.Stderr, "Warning: Unknown option --%s\n", longOpt)
 		}
-		// Unknown long option - warn but continue
-		fmt.Fprintf(os.Stderr, "Warning: Unknown option --%s\n", longOpt)
 		return nil
 	}
 
 	// Handle short options (-h, -?, -v)
-	if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "--") {
+	if strings.HasPrefix(arg, "-") {
 		shortOpt := strings.TrimPrefix(arg, "-")
-		if shortOpt == "h" || shortOpt == "?" {
+		switch shortOpt {
+		case "h", "?":
 			PrintRobocopyUsage()
 			os.Exit(0)
-		}
-		if shortOpt == "v" {
+		case "v":
 			PrintVersion()
 			os.Exit(0)
+		default:
+			fmt.Fprintf(os.Stderr, "Warning: Unknown option -%s\n", shortOpt)
 		}
-		// Unknown short option - warn but continue
-		fmt.Fprintf(os.Stderr, "Warning: Unknown option -%s\n", shortOpt)
 		return nil
 	}
 

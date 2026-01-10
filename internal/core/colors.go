@@ -1,8 +1,9 @@
 package core
 
 import (
-	"github.com/fatih/color"
 	"os"
+
+	"github.com/fatih/color"
 )
 
 // ColorTheme provides consistent coloring throughout the application

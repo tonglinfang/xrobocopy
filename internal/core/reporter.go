@@ -576,8 +576,9 @@ func (r *Reporter) printProgressBarLocked() {
 
 func (r *Reporter) formatStageStatus(stageCounts map[string]int, sizeProgress float64) string {
 	// Show detailed progress for finishing stages
-	// For verify stage: show percentage based on bytes verified (more meaningful than file count)
-	if count := stageCounts[stageVerifying]; count > 0 {
+	switch {
+	case stageCounts[stageVerifying] > 0:
+		// For verify stage: show percentage based on bytes verified (more meaningful than file count)
 		if r.verifyTotalSize > 0 {
 			verifyProgress := float64(r.verifyProcessedSize) / float64(r.verifyTotalSize) * 100
 			if verifyProgress > 100 {
@@ -586,17 +587,17 @@ func (r *Reporter) formatStageStatus(stageCounts map[string]int, sizeProgress fl
 			return fmt.Sprintf("[verify:%5.1f%%]", verifyProgress)
 		}
 		// Fallback to file count if no byte info available
-		current := r.verifiedCount + r.verifyingCount
-		return fmt.Sprintf("[verify:%d/%d]", current, r.totalFiles)
+		return fmt.Sprintf("[verify:%d/%d]", r.verifiedCount+r.verifyingCount, r.totalFiles)
+
+	case stageCounts[stageMetadata] > 0:
+		return fmt.Sprintf("[final:%d/%d]", r.finalizedCount+r.finalizingCount, r.totalFiles)
+
+	case stageCounts[stageSyncing] > 0 && sizeProgress >= 90:
+		return fmt.Sprintf("[sync:%d]", stageCounts[stageSyncing])
+
+	default:
+		return ""
 	}
-	if count := stageCounts[stageMetadata]; count > 0 {
-		current := r.finalizedCount + r.finalizingCount
-		return fmt.Sprintf("[final:%d/%d]", current, r.totalFiles)
-	}
-	if count := stageCounts[stageSyncing]; count > 0 && sizeProgress >= 90 {
-		return fmt.Sprintf("[sync:%d]", count)
-	}
-	return ""
 }
 
 // GetStats returns current statistics

@@ -274,40 +274,33 @@ func ParseSize(s string) (int64, error) {
 		return 0, errors.New("empty size string")
 	}
 
-	multiplier := int64(1)
-	var numStr string
+	// Define suffix multipliers (order matters: check longer suffixes first)
+	suffixes := []struct {
+		suffix     string
+		multiplier int64
+	}{
+		{"GB", 1024 * 1024 * 1024},
+		{"MB", 1024 * 1024},
+		{"KB", 1024},
+		{"G", 1024 * 1024 * 1024},
+		{"M", 1024 * 1024},
+		{"K", 1024},
+		{"B", 1},
+	}
 
-	// Check for size suffix
-	if strings.HasSuffix(s, "GB") || strings.HasSuffix(s, "G") {
-		multiplier = 1024 * 1024 * 1024
-		if strings.HasSuffix(s, "GB") {
-			numStr = s[:len(s)-2]
-		} else {
-			numStr = s[:len(s)-1]
+	multiplier := int64(1)
+	numStr := s
+
+	for _, sfx := range suffixes {
+		if strings.HasSuffix(s, sfx.suffix) {
+			multiplier = sfx.multiplier
+			numStr = s[:len(s)-len(sfx.suffix)]
+			break
 		}
-	} else if strings.HasSuffix(s, "MB") || strings.HasSuffix(s, "M") {
-		multiplier = 1024 * 1024
-		if strings.HasSuffix(s, "MB") {
-			numStr = s[:len(s)-2]
-		} else {
-			numStr = s[:len(s)-1]
-		}
-	} else if strings.HasSuffix(s, "KB") || strings.HasSuffix(s, "K") {
-		multiplier = 1024
-		if strings.HasSuffix(s, "KB") {
-			numStr = s[:len(s)-2]
-		} else {
-			numStr = s[:len(s)-1]
-		}
-	} else if strings.HasSuffix(s, "B") {
-		numStr = s[:len(s)-1]
-	} else {
-		numStr = s
 	}
 
 	var num int64
-	_, err := fmt.Sscanf(numStr, "%d", &num)
-	if err != nil {
+	if _, err := fmt.Sscanf(numStr, "%d", &num); err != nil {
 		return 0, fmt.Errorf("invalid size format: %s", s)
 	}
 

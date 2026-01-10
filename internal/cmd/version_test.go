@@ -36,8 +36,7 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestVersionCommandOutput(t *testing.T) {
-	SetVersionInfo("1.2.3", "abc123", "2025-01-01", "Tester")
-	SetSignature("Tester", "MIT", "https://example.com")
+	SetVersionInfo("1.2.3", "abc123", "2025-01-01", "Tester", "MIT")
 
 	out := captureStdout(t, func() {
 		versionCmd.Run(versionCmd, nil)
@@ -58,29 +57,20 @@ func TestVersionCommandOutput(t *testing.T) {
 }
 
 func TestBannerOutput(t *testing.T) {
-	SetVersionInfo("9.9.9", "deadbeef", "2026-02-02", "Banner Tester")
-	SetSignature("Banner Tester", "Apache-2.0", "https://example.com/banner")
+	SetVersionInfo("9.9.9", "deadbeef", "2026-02-02", "Banner Tester", "Apache-2.0")
 
 	out := captureStdout(t, func() {
 		printBanner()
 	})
 
-	if !strings.Contains(out, "Version     9.9.9") {
-		t.Fatalf("expected version line in output, got: %q", out)
+	// Banner outputs single-line format: "xrobocopy v9.9.9 | Author: Banner Tester | License: Apache-2.0"
+	if !strings.Contains(out, "v9.9.9") {
+		t.Fatalf("expected version in output, got: %q", out)
 	}
-	if !strings.Contains(out, "Commit      deadbeef") {
-		t.Fatalf("expected commit line in output, got: %q", out)
+	if !strings.Contains(out, "Banner Tester") {
+		t.Fatalf("expected author in output, got: %q", out)
 	}
-	if !strings.Contains(out, "Built       2026-02-02") {
-		t.Fatalf("expected build date line in output, got: %q", out)
-	}
-	if !strings.Contains(out, "Author      Banner Tester") {
-		t.Fatalf("expected author line in output, got: %q", out)
-	}
-	if !strings.Contains(out, "License     Apache-2.0") {
-		t.Fatalf("expected license line in output, got: %q", out)
-	}
-	if !strings.Contains(out, "Homepage    https://example.com/banner") {
-		t.Fatalf("expected homepage line in output, got: %q", out)
+	if !strings.Contains(out, "Apache-2.0") {
+		t.Fatalf("expected license in output, got: %q", out)
 	}
 }
