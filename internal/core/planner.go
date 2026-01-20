@@ -147,12 +147,6 @@ func (p *Planner) Plan() ([]*FileTask, error) {
 
 	p.logger.Info("Planning complete: %d files to copy", len(tasks))
 
-	// Warn if include patterns were specified but no files matched
-	if len(p.config.Include) > 0 && len(tasks) == 0 {
-		p.logger.Error("WARNING: No files matched the specified pattern(s): %v", p.config.Include)
-		p.logger.Error("Please check if the file(s) exist in the source directory: %s", p.config.Source)
-	}
-
 	return tasks, nil
 }
 
