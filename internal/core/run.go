@@ -11,6 +11,14 @@ func RunCopy(ctx context.Context, config *Config) error {
 	logger := NewLogger(config.LogLevel)
 	logger.Info("Starting %s", AppName)
 
+	// Log configuration for debugging
+	if len(config.Include) > 0 {
+		logger.Info("Configuration - Include patterns: %v", config.Include)
+	}
+	if len(config.Exclude) > 0 {
+		logger.Info("Configuration - Exclude patterns: %v", config.Exclude)
+	}
+
 	// Initialize resume store
 	resumeStore, err := NewResumeStore(config.ResumeDB, logger)
 	if err != nil {

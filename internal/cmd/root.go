@@ -29,7 +29,7 @@ var (
 
 // rootCmd represents the base command
 var rootCmd = &cobra.Command{
-	Use:   "xrobocopy <source> <destination> [flags]",
+	Use:   "xrobocopy <source> <destination> [file [file]...] [flags]",
 	Short: "A high-performance file copy tool with resume support",
 	Long: `xrobocopy is a robust, high-performance file copy utility inspired by robocopy,
 with advanced features like resume support, adaptive worker scaling, and intelligent
@@ -41,7 +41,7 @@ Features:
   - Bandwidth throttling and network monitoring
   - File verification (hash/size)
   - Progress tracking with color output
-  - Robocopy-compatible command syntax`,
+  - Robocopy-compatible command syntax (supports file patterns as positional args)`,
 	Args: cobra.MinimumNArgs(2),
 	RunE: runCopy,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
@@ -155,6 +155,13 @@ func parseConfig(cmd *cobra.Command, args []string) (*core.Config, error) {
 	config.Source = args[0]
 	config.Dest = args[1]
 
+	// Robocopy-style file patterns: additional positional arguments are treated as include patterns
+	// Example: xrobocopy source dest file1.txt file2.dmp
+	if len(args) > 2 {
+		filePatterns := args[2:]
+		config.Include = append(config.Include, filePatterns...)
+	}
+
 	// Performance parameters
 	workers, _ := cmd.Flags().GetInt("workers")
 	// Check MT flag for Robocopy compatibility
@@ -177,7 +184,10 @@ func parseConfig(cmd *cobra.Command, args []string) (*core.Config, error) {
 	config.ResumeReset, _ = cmd.Flags().GetBool("resume-reset")
 
 	// Filter parameters
-	config.Include, _ = cmd.Flags().GetStringSlice("include")
+	// Append flag-based patterns to positional arg patterns (don't overwrite)
+	if flagInclude, _ := cmd.Flags().GetStringSlice("include"); len(flagInclude) > 0 {
+		config.Include = append(config.Include, flagInclude...)
+	}
 	config.Exclude, _ = cmd.Flags().GetStringSlice("exclude")
 
 	// Retry parameters

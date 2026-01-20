@@ -46,6 +46,16 @@ func NewPlanner(config *Config, resumeStore *ResumeStore, logger *Logger) *Plann
 func (p *Planner) Plan() ([]*FileTask, error) {
 	p.logger.Info("Planning file copy operations...")
 
+	// Log filter configuration for debugging
+	if len(p.config.Include) > 0 {
+		p.logger.Info("Include patterns: %v", p.config.Include)
+	} else {
+		p.logger.Debug("Include patterns: <none> (will copy all files)")
+	}
+	if len(p.config.Exclude) > 0 {
+		p.logger.Info("Exclude patterns: %v", p.config.Exclude)
+	}
+
 	// Check if source is a file or directory
 	sourceInfo, err := os.Stat(p.config.Source)
 	if err != nil {
@@ -136,6 +146,13 @@ func (p *Planner) Plan() ([]*FileTask, error) {
 	}
 
 	p.logger.Info("Planning complete: %d files to copy", len(tasks))
+
+	// Warn if include patterns were specified but no files matched
+	if len(p.config.Include) > 0 && len(tasks) == 0 {
+		p.logger.Error("WARNING: No files matched the specified pattern(s): %v", p.config.Include)
+		p.logger.Error("Please check if the file(s) exist in the source directory: %s", p.config.Source)
+	}
+
 	return tasks, nil
 }
 
@@ -266,14 +283,17 @@ func (p *Planner) calculateSpecificChunks(fileSize int64, incompleteIndices []in
 
 // shouldIncludeFile checks if a file should be included based on filters
 func (p *Planner) shouldIncludeFile(relativePath string) bool {
+	fileName := filepath.Base(relativePath)
+
 	// Check exclude patterns first
 	for _, pattern := range p.config.Exclude {
-		matched, err := filepath.Match(pattern, filepath.Base(relativePath))
+		matched, err := filepath.Match(pattern, fileName)
 		if err != nil {
 			p.logger.Error("Invalid exclude pattern %s: %v", pattern, err)
 			continue
 		}
 		if matched {
+			p.logger.Debug("File excluded by pattern '%s': %s", pattern, relativePath)
 			return false
 		}
 	}
@@ -285,16 +305,18 @@ func (p *Planner) shouldIncludeFile(relativePath string) bool {
 
 	// Check include patterns
 	for _, pattern := range p.config.Include {
-		matched, err := filepath.Match(pattern, filepath.Base(relativePath))
+		matched, err := filepath.Match(pattern, fileName)
 		if err != nil {
 			p.logger.Error("Invalid include pattern %s: %v", pattern, err)
 			continue
 		}
 		if matched {
+			p.logger.Debug("File included by pattern '%s': %s", pattern, relativePath)
 			return true
 		}
 	}
 
+	p.logger.Debug("File does not match any include pattern: %s (patterns: %v)", relativePath, p.config.Include)
 	return false
 }
 
