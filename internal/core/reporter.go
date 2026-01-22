@@ -634,34 +634,38 @@ func (r *Reporter) GetStats() map[string]interface{} {
 	}
 }
 
+// durationParts extracts hours, minutes, and seconds from a duration
+func durationParts(d time.Duration) (hours, minutes, seconds int) {
+	hours = int(d.Hours())
+	minutes = int(d.Minutes()) % 60
+	seconds = int(d.Seconds()) % 60
+	return
+}
+
 // formatDuration formats a duration into human-readable string
 func formatDuration(d time.Duration) string {
-	hours := int(d.Hours())
-	minutes := int(d.Minutes()) % 60
-	seconds := int(d.Seconds()) % 60
-
-	if hours > 0 {
-		return fmt.Sprintf("%dh %dm %ds", hours, minutes, seconds)
+	h, m, s := durationParts(d)
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh %dm %ds", h, m, s)
+	case m > 0:
+		return fmt.Sprintf("%dm %ds", m, s)
+	default:
+		return fmt.Sprintf("%ds", s)
 	}
-	if minutes > 0 {
-		return fmt.Sprintf("%dm %ds", minutes, seconds)
-	}
-	return fmt.Sprintf("%ds", seconds)
 }
 
 // formatDurationCompact formats a duration into compact string (e.g., "3m28s" or "1h5m")
 func formatDurationCompact(d time.Duration) string {
-	hours := int(d.Hours())
-	minutes := int(d.Minutes()) % 60
-	seconds := int(d.Seconds()) % 60
-
-	if hours > 0 {
-		return fmt.Sprintf("%dh%dm", hours, minutes)
+	h, m, s := durationParts(d)
+	switch {
+	case h > 0:
+		return fmt.Sprintf("%dh%dm", h, m)
+	case m > 0:
+		return fmt.Sprintf("%dm%ds", m, s)
+	default:
+		return fmt.Sprintf("%ds", s)
 	}
-	if minutes > 0 {
-		return fmt.Sprintf("%dm%ds", minutes, seconds)
-	}
-	return fmt.Sprintf("%ds", seconds)
 }
 
 // calculateInitialProcessedSize preloads already copied bytes (e.g., resumed files)

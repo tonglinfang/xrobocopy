@@ -71,38 +71,46 @@ func ParseRobocopyArgs() (*Config, error) {
 	return config, nil
 }
 
+// parseGNULongOption handles GNU-style long options (--help, --version)
+func parseGNULongOption(opt string) error {
+	switch opt {
+	case "help":
+		PrintRobocopyUsage()
+		os.Exit(0)
+	case "version":
+		PrintVersion()
+		os.Exit(0)
+	default:
+		fmt.Fprintf(os.Stderr, "Warning: Unknown option --%s\n", opt)
+	}
+	return nil
+}
+
+// parseShortOption handles short options (-h, -?, -v)
+func parseShortOption(opt string) error {
+	switch opt {
+	case "h", "?":
+		PrintRobocopyUsage()
+		os.Exit(0)
+	case "v":
+		PrintVersion()
+		os.Exit(0)
+	default:
+		fmt.Fprintf(os.Stderr, "Warning: Unknown option -%s\n", opt)
+	}
+	return nil
+}
+
 // parseSwitch parses a single switch
 func parseSwitch(arg string, args []string, index *int, config *Config) error {
-	// Handle GNU-style options (--help, --version)
+	// Handle GNU-style long options (--help, --version)
 	if strings.HasPrefix(arg, "--") {
-		longOpt := strings.TrimPrefix(arg, "--")
-		switch longOpt {
-		case "help":
-			PrintRobocopyUsage()
-			os.Exit(0)
-		case "version":
-			PrintVersion()
-			os.Exit(0)
-		default:
-			fmt.Fprintf(os.Stderr, "Warning: Unknown option --%s\n", longOpt)
-		}
-		return nil
+		return parseGNULongOption(strings.TrimPrefix(arg, "--"))
 	}
 
-	// Handle short options (-h, -?, -v)
-	if strings.HasPrefix(arg, "-") {
-		shortOpt := strings.TrimPrefix(arg, "-")
-		switch shortOpt {
-		case "h", "?":
-			PrintRobocopyUsage()
-			os.Exit(0)
-		case "v":
-			PrintVersion()
-			os.Exit(0)
-		default:
-			fmt.Fprintf(os.Stderr, "Warning: Unknown option -%s\n", shortOpt)
-		}
-		return nil
+	// Handle short options (-h, -?, -v) but not Robocopy switches
+	if strings.HasPrefix(arg, "-") && !strings.HasPrefix(arg, "/") {
+		return parseShortOption(strings.TrimPrefix(arg, "-"))
 	}
 
 	// Remove leading / for Robocopy-style switches

@@ -131,18 +131,21 @@ func (t *ColorTheme) IsEnabled() bool {
 
 // FormatLogLevel returns a colored log level prefix
 func (t *ColorTheme) FormatLogLevel(level string) string {
-	switch level {
-	case "INFO":
-		return t.Info.Sprintf("[%s] ", level)
-	case "DEBUG":
-		return t.Debug.Sprintf("[%s]", level)
-	case "ERROR":
-		return t.Error.Sprintf("[%s]", level)
-	case "WARN":
-		return t.Warn.Sprintf("[%s] ", level)
-	default:
-		return "[" + level + "] "
+	colorMap := map[string]*color.Color{
+		"INFO":  t.Info,
+		"DEBUG": t.Debug,
+		"ERROR": t.Error,
+		"WARN":  t.Warn,
 	}
+
+	if c, ok := colorMap[level]; ok {
+		suffix := " "
+		if level == "DEBUG" || level == "ERROR" {
+			suffix = ""
+		}
+		return c.Sprintf("[%s]%s", level, suffix)
+	}
+	return "[" + level + "] "
 }
 
 // FormatStatus returns a colored status indicator

@@ -243,13 +243,14 @@ func (as *AdaptiveScaler) evaluateAndScale() {
 
 // clampScore ensures score is within [0, 1] range
 func clampScore(score float64) float64 {
-	if score < 0 {
+	switch {
+	case score < 0:
 		return 0
-	}
-	if score > 1 {
+	case score > 1:
 		return 1
+	default:
+		return score
 	}
-	return score
 }
 
 // evaluateNetworkScore evaluates network performance (0.0 = poor, 1.0 = excellent)
@@ -421,34 +422,36 @@ func (as *AdaptiveScaler) calculateScaleStep(overallScore float64) int {
 func (as *AdaptiveScaler) applyProtocolLimits() {
 	originalMax := as.maxWorkers
 
+	// Determine protocol-specific max workers
+	var protocolMax int
+	var protocolName string
+
 	switch as.config.SecureChannel {
 	case SecureChannelSSH:
 		// SFTP/SSH servers typically have MaxStartups limit (default 10:30:100 in OpenSSH)
-		// Conservative limit to avoid connection rejections
-		if as.maxWorkers > 10 {
-			as.maxWorkers = 10
-			as.logger.Info("Applied SSH protocol limit: max workers reduced to 10 (SSH connection limits)")
-		}
-		// Also reduce initial workers if needed
-		if as.currentWorkers > 10 {
-			as.currentWorkers = 10
-			as.targetWorkers = 10
-		}
-
+		protocolMax = 10
+		protocolName = "SSH"
 	case SecureChannelTLS:
-		// HTTPS/TLS can typically handle more connections
-		// But still apply reasonable limit for file servers
-		if as.maxWorkers > 64 {
-			as.maxWorkers = 64
-			as.logger.Info("Applied TLS protocol limit: max workers reduced to 64")
-		}
-
+		// HTTPS/TLS can handle more connections but apply reasonable limit
+		protocolMax = 64
+		protocolName = "TLS"
 	case SecureChannelNone:
-		// SMB/CIFS/NFS protocols
-		// These can handle moderate concurrency but shouldn't be overloaded
-		if as.maxWorkers > 64 {
-			as.maxWorkers = 64
-			as.logger.Info("Applied file share protocol limit: max workers reduced to 64")
+		// SMB/CIFS/NFS protocols - moderate concurrency
+		protocolMax = 64
+		protocolName = "file share"
+	default:
+		return
+	}
+
+	// Apply protocol limit if current max exceeds it
+	if as.maxWorkers > protocolMax {
+		as.maxWorkers = protocolMax
+		as.logger.Info("Applied %s protocol limit: max workers reduced to %d", protocolName, protocolMax)
+
+		// Also reduce current/target workers for SSH
+		if as.config.SecureChannel == SecureChannelSSH && as.currentWorkers > protocolMax {
+			as.currentWorkers = protocolMax
+			as.targetWorkers = protocolMax
 		}
 	}
 

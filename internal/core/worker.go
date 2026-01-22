@@ -629,6 +629,40 @@ func (wp *WorkerPool) copyChunkWithRetry(task *FileTask, srcFile, destFile *os.F
 	return fmt.Errorf("chunk copy failed after %d attempts: %w", wp.config.Retry+1, lastErr)
 }
 
+// timedRead performs a read operation with disk I/O tracking
+func (wp *WorkerPool) timedRead(srcFile *os.File, buf []byte, offset int64) (int, error) {
+	if wp.diskMonitor != nil {
+		wp.diskMonitor.OperationStart()
+		defer wp.diskMonitor.OperationEnd()
+	}
+
+	start := time.Now()
+	n, err := srcFile.ReadAt(buf, offset)
+	duration := time.Since(start)
+
+	if wp.diskMonitor != nil {
+		wp.diskMonitor.RecordRead(int64(n), duration)
+	}
+	return n, err
+}
+
+// timedWrite performs a write operation with disk I/O tracking
+func (wp *WorkerPool) timedWrite(destFile *os.File, buf []byte, offset int64) (int, error) {
+	if wp.diskMonitor != nil {
+		wp.diskMonitor.OperationStart()
+		defer wp.diskMonitor.OperationEnd()
+	}
+
+	start := time.Now()
+	n, err := destFile.WriteAt(buf, offset)
+	duration := time.Since(start)
+
+	if wp.diskMonitor != nil {
+		wp.diskMonitor.RecordWrite(int64(n), duration)
+	}
+	return n, err
+}
+
 // copyChunk copies a single chunk
 func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) error {
 	if chunk.Size == 0 {
@@ -662,21 +696,8 @@ func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) err
 
 		buf := buffer[:int(currentSize)]
 
-		// Track disk I/O if monitor is available
-		if wp.diskMonitor != nil {
-			wp.diskMonitor.OperationStart()
-		}
-
-		// Read operation with timing
-		readStart := time.Now()
-		n, err := srcFile.ReadAt(buf, offset)
-		readDuration := time.Since(readStart)
-
-		if wp.diskMonitor != nil {
-			wp.diskMonitor.RecordRead(int64(n), readDuration)
-			wp.diskMonitor.OperationEnd()
-		}
-
+		// Read operation with disk I/O tracking
+		n, err := wp.timedRead(srcFile, buf, offset)
 		if err != nil && err != io.EOF {
 			return fmt.Errorf("failed to read chunk: %w", err)
 		}
@@ -688,20 +709,8 @@ func (wp *WorkerPool) copyChunk(srcFile, destFile *os.File, chunk ChunkTask) err
 			wp.bandwidthLimiter.Wait(int64(n))
 		}
 
-		// Write operation with timing
-		if wp.diskMonitor != nil {
-			wp.diskMonitor.OperationStart()
-		}
-
-		writeStart := time.Now()
-		written, err := destFile.WriteAt(buf[:n], offset)
-		writeDuration := time.Since(writeStart)
-
-		if wp.diskMonitor != nil {
-			wp.diskMonitor.RecordWrite(int64(written), writeDuration)
-			wp.diskMonitor.OperationEnd()
-		}
-
+		// Write operation with disk I/O tracking
+		written, err := wp.timedWrite(destFile, buf[:n], offset)
 		if err != nil {
 			return fmt.Errorf("failed to write chunk: %w", err)
 		}

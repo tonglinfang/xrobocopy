@@ -112,20 +112,27 @@ func (nm *NetworkMonitor) RecordOperation(bytes int64, duration time.Duration, s
 		nm.metrics.FailedOperations++
 	}
 
-	// Update RTT (exponential moving average)
-	if nm.metrics.RTT == 0 {
-		nm.metrics.RTT = duration
-	} else {
-		nm.metrics.RTT = (nm.metrics.RTT*9 + duration) / 10
-	}
+	// Update RTT using exponential moving average
+	nm.metrics.RTT = updateRTT(nm.metrics.RTT, duration)
 
-	// Calculate throughput
+	// Calculate throughput and error rate
+	nm.updateDerivedMetrics()
+}
+
+// updateRTT updates RTT using exponential moving average
+func updateRTT(current, newVal time.Duration) time.Duration {
+	if current == 0 {
+		return newVal
+	}
+	return (current*9 + newVal) / 10
+}
+
+// updateDerivedMetrics calculates throughput and error rate
+func (nm *NetworkMonitor) updateDerivedMetrics() {
 	elapsed := time.Since(nm.metrics.LastUpdate)
 	if elapsed > 0 {
 		nm.metrics.Throughput = nm.metrics.TotalBytes * int64(time.Second) / int64(elapsed)
 	}
-
-	// Calculate error rate
 	if nm.metrics.TotalOperations > 0 {
 		nm.metrics.ErrorRate = float64(nm.metrics.FailedOperations) / float64(nm.metrics.TotalOperations)
 	}

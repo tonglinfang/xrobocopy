@@ -184,15 +184,15 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 			}
 			isResume = false
 			task.IsResume = false
-			task.Chunks = p.calculateAllChunks(info.Size())
+			task.Chunks = p.calculateChunks(info.Size(), nil)
 		} else {
 			// Get incomplete chunks from resume store
 			incompleteChunks, err := p.resumeStore.GetIncompleteChunks(relativePath)
 			if err != nil {
 				p.logger.Debug("Failed to get incomplete chunks for %s, will copy all: %v", relativePath, err)
-				task.Chunks = p.calculateAllChunks(info.Size())
+				task.Chunks = p.calculateChunks(info.Size(), nil)
 			} else {
-				task.Chunks = p.calculateSpecificChunks(info.Size(), incompleteChunks)
+				task.Chunks = p.calculateChunks(info.Size(), incompleteChunks)
 				p.logger.Debug("Resume copy for %s: %d chunks remaining", relativePath, len(task.Chunks))
 			}
 		}
@@ -200,7 +200,7 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 
 	if !isResume {
 		// Calculate all chunks
-		task.Chunks = p.calculateAllChunks(info.Size())
+		task.Chunks = p.calculateChunks(info.Size(), nil)
 
 		// Initialize resume state
 		totalChunks := len(task.Chunks)
@@ -228,51 +228,34 @@ func (p *Planner) calculateChunks(fileSize int64, incompleteIndices []int) []Chu
 		return []ChunkTask{{Index: 0, Offset: 0, Size: 0}}
 	}
 
-	var chunks []ChunkTask
 	chunkSize := p.config.ChunkSize
+
+	// Helper to create a chunk at given index
+	makeChunk := func(index int) ChunkTask {
+		offset := int64(index) * chunkSize
+		size := chunkSize
+		if offset+size > fileSize {
+			size = fileSize - offset
+		}
+		return ChunkTask{Index: index, Offset: offset, Size: size}
+	}
 
 	// Calculate all chunks if no specific indices provided
 	if incompleteIndices == nil {
-		for offset := int64(0); offset < fileSize; offset += chunkSize {
-			size := chunkSize
-			if offset+size > fileSize {
-				size = fileSize - offset
-			}
-
-			chunks = append(chunks, ChunkTask{
-				Index:  len(chunks),
-				Offset: offset,
-				Size:   size,
-			})
+		numChunks := int((fileSize + chunkSize - 1) / chunkSize)
+		chunks := make([]ChunkTask, 0, numChunks)
+		for i := 0; i < numChunks; i++ {
+			chunks = append(chunks, makeChunk(i))
 		}
-	} else {
-		// Calculate only specific chunks
-		for _, index := range incompleteIndices {
-			offset := int64(index) * chunkSize
-			size := chunkSize
-			if offset+size > fileSize {
-				size = fileSize - offset
-			}
-
-			chunks = append(chunks, ChunkTask{
-				Index:  index,
-				Offset: offset,
-				Size:   size,
-			})
-		}
+		return chunks
 	}
 
+	// Calculate only specific chunks
+	chunks := make([]ChunkTask, 0, len(incompleteIndices))
+	for _, index := range incompleteIndices {
+		chunks = append(chunks, makeChunk(index))
+	}
 	return chunks
-}
-
-// calculateAllChunks calculates all chunks for a file (wrapper for backwards compatibility)
-func (p *Planner) calculateAllChunks(fileSize int64) []ChunkTask {
-	return p.calculateChunks(fileSize, nil)
-}
-
-// calculateSpecificChunks calculates specific chunks based on incomplete indices (wrapper for backwards compatibility)
-func (p *Planner) calculateSpecificChunks(fileSize int64, incompleteIndices []int) []ChunkTask {
-	return p.calculateChunks(fileSize, incompleteIndices)
 }
 
 // shouldIncludeFile checks if a file should be included based on filters

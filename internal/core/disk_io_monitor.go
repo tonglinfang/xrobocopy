@@ -101,6 +101,14 @@ func (dm *DiskIOMonitor) monitorLoop() {
 	}
 }
 
+// updateLatencyEMA updates latency using exponential moving average
+func updateLatencyEMA(current, newVal time.Duration) time.Duration {
+	if current == 0 {
+		return newVal
+	}
+	return (current*9 + newVal) / 10
+}
+
 // RecordRead records a read operation
 func (dm *DiskIOMonitor) RecordRead(bytes int64, duration time.Duration) {
 	dm.mu.Lock()
@@ -108,13 +116,7 @@ func (dm *DiskIOMonitor) RecordRead(bytes int64, duration time.Duration) {
 
 	dm.metrics.TotalReadBytes += bytes
 	dm.metrics.TotalReadOps++
-
-	// Update read latency (exponential moving average)
-	if dm.metrics.ReadLatency == 0 {
-		dm.metrics.ReadLatency = duration
-	} else {
-		dm.metrics.ReadLatency = (dm.metrics.ReadLatency*9 + duration) / 10
-	}
+	dm.metrics.ReadLatency = updateLatencyEMA(dm.metrics.ReadLatency, duration)
 }
 
 // RecordWrite records a write operation
@@ -124,13 +126,7 @@ func (dm *DiskIOMonitor) RecordWrite(bytes int64, duration time.Duration) {
 
 	dm.metrics.TotalWriteBytes += bytes
 	dm.metrics.TotalWriteOps++
-
-	// Update write latency (exponential moving average)
-	if dm.metrics.WriteLatency == 0 {
-		dm.metrics.WriteLatency = duration
-	} else {
-		dm.metrics.WriteLatency = (dm.metrics.WriteLatency*9 + duration) / 10
-	}
+	dm.metrics.WriteLatency = updateLatencyEMA(dm.metrics.WriteLatency, duration)
 }
 
 // OperationStart records the start of an I/O operation
