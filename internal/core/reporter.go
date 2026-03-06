@@ -41,6 +41,7 @@ type Reporter struct {
 
 	// Progress update control
 	stopProgress chan bool
+	progressDone chan struct{}
 
 	// Worker count tracking (for adaptive mode)
 	currentWorkers int
@@ -57,6 +58,9 @@ type Reporter struct {
 	finalizedCount      int   // Total finalized files count
 	verifyProcessedSize int64 // Bytes verified so far (for progress display)
 	verifyTotalSize     int64 // Total bytes to verify (for progress display)
+
+	// Cached TTY detection (constant for process lifetime)
+	isTTY bool
 
 	mu sync.Mutex
 }
@@ -85,6 +89,8 @@ func NewReporter(config *Config, logger *Logger) *Reporter {
 		theme:        DefaultTheme,
 		activeFiles:  make(map[string]*ActiveFileInfo),
 		stopProgress: make(chan bool),
+		progressDone: make(chan struct{}),
+		isTTY:        term.IsTerminal(int(os.Stdout.Fd())),
 	}
 }
 
@@ -293,7 +299,7 @@ func (r *Reporter) Complete() {
 	// Stop progress updater and disable progress bar mode
 	if r.config.Progress == ProgressBar {
 		r.stopProgress <- true
-		time.Sleep(100 * time.Millisecond) // Give time for final update
+		<-r.progressDone                   // Wait for final update to complete
 		fmt.Println()                      // New line after progress bar
 		r.logger.SetProgressBarMode(false) // Re-enable console logging for summary
 	}
@@ -376,6 +382,8 @@ func (r *Reporter) progressUpdater() {
 	reachedCompletion := false
 	completionUpdateCounter := 0
 
+	defer close(r.progressDone)
+
 	for {
 		select {
 		case <-ticker.C:
@@ -430,9 +438,6 @@ func (r *Reporter) printProgressBarLocked() {
 		sizeProgress = float64(r.processedSize) / float64(r.totalSize) * 100
 	}
 
-	// Detect if output is a TTY (terminal) or redirected to file
-	isTTY := term.IsTerminal(int(os.Stdout.Fd()))
-
 	// Use compact progress bar (20 chars) to ensure single-line display
 	// This guarantees the entire progress line fits in 100 chars
 	barWidth := 20
@@ -456,7 +461,7 @@ func (r *Reporter) printProgressBarLocked() {
 	// This reduces log spam when output is redirected (where \r doesn't work)
 	// In non-TTY mode, require larger progress change (10% instead of 1%)
 	progressThreshold := 1.0
-	if !isTTY {
+	if !r.isTTY {
 		progressThreshold = 10.0 // Require 10% change in non-TTY mode to reduce output lines
 	}
 	progressChanged := sizeProgress-r.lastReportedProgress >= progressThreshold
@@ -464,7 +469,7 @@ func (r *Reporter) printProgressBarLocked() {
 
 	// In non-TTY mode (redirected output), only update when something significant changed
 	// In TTY mode, always update for smooth progress bar animation
-	if !isTTY {
+	if !r.isTTY {
 		// When progress reaches 100%, stop updating to prevent spam (final update will be done in Complete())
 		// Only exception: if this is the first time reaching 100%
 		if sizeProgress >= 99.9 && r.lastReportedProgress >= 99.9 {
@@ -562,7 +567,7 @@ func (r *Reporter) printProgressBarLocked() {
 	// Print single-line progress similar to native Robocopy
 	// TTY mode: Use \r to overwrite same line
 	// Non-TTY mode: Use \n for each update to avoid garbled output
-	if isTTY {
+	if r.isTTY {
 		// Use \r to move to beginning of line and overwrite
 		fmt.Printf("\r%s", progressLine)
 		// Flush stdout to ensure immediate display

@@ -16,6 +16,15 @@ const (
 	fileStateBucket = "file_states"
 )
 
+// getBucket retrieves the file state bucket from a transaction
+func getBucket(tx *bolt.Tx) (*bolt.Bucket, error) {
+	bucket := tx.Bucket([]byte(fileStateBucket))
+	if bucket == nil {
+		return nil, fmt.Errorf("bucket not found")
+	}
+	return bucket, nil
+}
+
 // FileState represents the resume state of a file
 type FileState struct {
 	RelativePath    string    `json:"relative_path"`
@@ -105,9 +114,9 @@ func (rs *ResumeStore) GetFileState(relativePath string) (*FileState, error) {
 	var state FileState
 
 	err := rs.db.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(fileStateBucket))
-		if bucket == nil {
-			return fmt.Errorf("bucket not found")
+		bucket, err := getBucket(tx)
+		if err != nil {
+			return err
 		}
 
 		data := bucket.Get([]byte(relativePath))
@@ -133,9 +142,9 @@ func (rs *ResumeStore) SetFileState(state *FileState) error {
 	state.LastUpdate = time.Now()
 
 	return rs.db.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(fileStateBucket))
-		if bucket == nil {
-			return fmt.Errorf("bucket not found")
+		bucket, err := getBucket(tx)
+		if err != nil {
+			return err
 		}
 
 		data, err := json.Marshal(state)
@@ -153,9 +162,9 @@ func (rs *ResumeStore) DeleteFileState(relativePath string) error {
 	defer rs.mu.Unlock()
 
 	return rs.db.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(fileStateBucket))
-		if bucket == nil {
-			return fmt.Errorf("bucket not found")
+		bucket, err := getBucket(tx)
+		if err != nil {
+			return err
 		}
 
 		return bucket.Delete([]byte(relativePath))
@@ -168,9 +177,9 @@ func (rs *ResumeStore) UpdateChunkCompletion(relativePath string, chunkIndex int
 	defer rs.mu.Unlock()
 
 	return rs.db.Update(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(fileStateBucket))
-		if bucket == nil {
-			return fmt.Errorf("bucket not found")
+		bucket, err := getBucket(tx)
+		if err != nil {
+			return err
 		}
 
 		data := bucket.Get([]byte(relativePath))
@@ -281,9 +290,9 @@ func (rs *ResumeStore) GetAllStates() ([]*FileState, error) {
 	var states []*FileState
 
 	err := rs.db.View(func(tx *bolt.Tx) error {
-		bucket := tx.Bucket([]byte(fileStateBucket))
-		if bucket == nil {
-			return fmt.Errorf("bucket not found")
+		bucket, err := getBucket(tx)
+		if err != nil {
+			return err
 		}
 
 		return bucket.ForEach(func(k, v []byte) error {

@@ -113,14 +113,14 @@ func (nm *NetworkMonitor) RecordOperation(bytes int64, duration time.Duration, s
 	}
 
 	// Update RTT using exponential moving average
-	nm.metrics.RTT = updateRTT(nm.metrics.RTT, duration)
+	nm.metrics.RTT = updateEMA(nm.metrics.RTT, duration)
 
 	// Calculate throughput and error rate
 	nm.updateDerivedMetrics()
 }
 
-// updateRTT updates RTT using exponential moving average
-func updateRTT(current, newVal time.Duration) time.Duration {
+// updateEMA updates a duration using exponential moving average (90% old, 10% new)
+func updateEMA(current, newVal time.Duration) time.Duration {
 	if current == 0 {
 		return newVal
 	}
@@ -202,30 +202,6 @@ func (nm *NetworkMonitor) GetMetrics() NetworkMetrics {
 	defer nm.mu.RUnlock()
 
 	return nm.metrics
-}
-
-// GetSuggestedWorkers returns the suggested number of workers
-func (nm *NetworkMonitor) GetSuggestedWorkers() int {
-	nm.mu.RLock()
-	defer nm.mu.RUnlock()
-
-	return nm.suggestedWorkers
-}
-
-// GetSuggestedChunkSize returns the suggested chunk size
-func (nm *NetworkMonitor) GetSuggestedChunkSize() int64 {
-	nm.mu.RLock()
-	defer nm.mu.RUnlock()
-
-	return nm.suggestedChunkSize
-}
-
-// GetSuggestedRetryDelay returns the suggested retry delay
-func (nm *NetworkMonitor) GetSuggestedRetryDelay() time.Duration {
-	nm.mu.RLock()
-	defer nm.mu.RUnlock()
-
-	return nm.suggestedRetryDelay
 }
 
 // IsHealthy returns whether the network is healthy

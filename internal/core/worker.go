@@ -55,9 +55,8 @@ type WorkerPool struct {
 	bufferPool *sync.Pool
 
 	// Directory creation synchronization
-	dirMutexes       map[string]*dirMutexEntry
-	dirMutexLock     sync.Mutex
-	dirMutexMaxSize  int
+	dirMutexes        map[string]*dirMutexEntry
+	dirMutexLock      sync.Mutex
 	dirMutexAccessSeq int
 
 	// Dynamic worker management
@@ -80,7 +79,6 @@ func NewWorkerPool(config *Config, resumeStore *ResumeStore, reporter *Reporter,
 		workerCount:       config.Workers,
 		workerStopChans:   make([]chan struct{}, 0),
 		dirMutexes:        make(map[string]*dirMutexEntry),
-		dirMutexMaxSize:   dirMutexMaxSize,
 		dirMutexAccessSeq: 0,
 	}
 
@@ -128,7 +126,7 @@ func (wp *WorkerPool) getOrCreateDirMutex(dirPath string) *sync.Mutex {
 	}
 
 	// Perform LRU cleanup if cache is too large
-	if len(wp.dirMutexes) > wp.dirMutexMaxSize {
+	if len(wp.dirMutexes) > dirMutexMaxSize {
 		wp.cleanupOldDirMutexes()
 	}
 
@@ -139,7 +137,7 @@ func (wp *WorkerPool) getOrCreateDirMutex(dirPath string) *sync.Mutex {
 // Must be called with dirMutexLock held
 func (wp *WorkerPool) cleanupOldDirMutexes() {
 	// Remove 20% of entries (oldest first)
-	toRemove := wp.dirMutexMaxSize / 5
+	toRemove := dirMutexMaxSize / 5
 
 	// Find the oldest entries
 	type entry struct {

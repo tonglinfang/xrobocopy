@@ -151,14 +151,11 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 			}
 		}
 
-	// Restartable mode
+	// Restartable mode (resume is always enabled by default)
 	case "Z":
-		config.ResumeDB = ".xrobocopy/state.db"
-		// Z mode is always enabled in xrobocopy
 
 	// Backup mode (treat as restartable)
 	case "B", "ZB":
-		config.ResumeDB = ".xrobocopy/state.db"
 
 	// Retry options
 	case "R":
@@ -315,13 +312,12 @@ func parseSwitch(arg string, args []string, index *int, config *Config) error {
 		if switchValue == "" {
 			return fmt.Errorf("/VERIFY requires a value (none, size, or hash)")
 		}
-		lowerValue := strings.ToLower(switchValue)
-		switch lowerValue {
-		case "none":
+		switch VerifyMode(strings.ToLower(switchValue)) {
+		case VerifyNone:
 			config.Verify = VerifyNone
-		case "size":
+		case VerifySize:
 			config.Verify = VerifySize
-		case "hash":
+		case VerifyHash:
 			config.Verify = VerifyHash
 		default:
 			return fmt.Errorf("invalid /VERIFY value: %s (must be none, size, or hash)", switchValue)
