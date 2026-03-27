@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/tonglinfang/scripttools/xrobocopy/internal/core"
@@ -105,8 +106,8 @@ func init() {
 
 	// Retry flags
 	rootCmd.Flags().Int("retry", 3, "Number of retry attempts")
-	rootCmd.Flags().Duration("retry-interval", 0, "Initial retry interval (e.g., 2s)")
-	rootCmd.Flags().Duration("retry-backoff-max", 0, "Maximum retry backoff interval (e.g., 30s)")
+	rootCmd.Flags().Duration("retry-interval", 2*time.Second, "Initial retry interval (e.g., 2s)")
+	rootCmd.Flags().Duration("retry-backoff-max", 30*time.Second, "Maximum retry backoff interval (e.g., 30s)")
 
 	// Network flags
 	rootCmd.Flags().Int64P("bandwidth-limit", "b", 0, "Bandwidth limit in bytes/sec (0 = unlimited)")
