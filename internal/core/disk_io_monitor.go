@@ -184,13 +184,7 @@ func (dm *DiskIOMonitor) IsHealthy() bool {
 	dm.mu.RLock()
 	defer dm.mu.RUnlock()
 
-	// Consider disk I/O healthy if:
-	// - Read latency < 100ms
-	// - Write latency < 100ms
-	// - Queue depth < 32
-	return dm.metrics.ReadLatency < 100*time.Millisecond &&
-		dm.metrics.WriteLatency < 100*time.Millisecond &&
-		dm.metrics.QueueDepth < 32
+	return dm.isHealthyLocked()
 }
 
 // GetUtilization returns disk I/O utilization percentage (0-100)
@@ -198,9 +192,19 @@ func (dm *DiskIOMonitor) GetUtilization() float64 {
 	dm.mu.RLock()
 	defer dm.mu.RUnlock()
 
-	// Estimate utilization based on queue depth and latency
-	// Higher queue depth and latency indicate higher utilization
-	queueScore := float64(dm.metrics.QueueDepth) / 32.0 // Normalize to 0-1
+	return dm.getUtilizationLocked()
+}
+
+// isHealthyLocked returns whether disk I/O is healthy (must be called with lock held)
+func (dm *DiskIOMonitor) isHealthyLocked() bool {
+	return dm.metrics.ReadLatency < 100*time.Millisecond &&
+		dm.metrics.WriteLatency < 100*time.Millisecond &&
+		dm.metrics.QueueDepth < 32
+}
+
+// getUtilizationLocked returns disk I/O utilization percentage (must be called with lock held)
+func (dm *DiskIOMonitor) getUtilizationLocked() float64 {
+	queueScore := float64(dm.metrics.QueueDepth) / 32.0
 	if queueScore > 1.0 {
 		queueScore = 1.0
 	}
@@ -208,14 +212,12 @@ func (dm *DiskIOMonitor) GetUtilization() float64 {
 	latencyScore := 0.0
 	avgLatency := (dm.metrics.ReadLatency + dm.metrics.WriteLatency) / 2
 	if avgLatency > 0 {
-		// 100ms+ is considered high utilization
 		latencyScore = float64(avgLatency) / float64(100*time.Millisecond)
 		if latencyScore > 1.0 {
 			latencyScore = 1.0
 		}
 	}
 
-	// Combine both scores
 	utilization := (queueScore + latencyScore) / 2.0 * 100.0
 	return utilization
 }
@@ -233,7 +235,7 @@ func (dm *DiskIOMonitor) GetStats() map[string]interface{} {
 		"iops_read":              dm.metrics.IOPSRead,
 		"iops_write":             dm.metrics.IOPSWrite,
 		"queue_depth":            dm.metrics.QueueDepth,
-		"is_healthy":             dm.IsHealthy(),
-		"utilization_percent":    dm.GetUtilization(),
+		"is_healthy":             dm.isHealthyLocked(),
+		"utilization_percent":    dm.getUtilizationLocked(),
 	}
 }

@@ -139,37 +139,49 @@ func (wp *WorkerPool) cleanupOldDirMutexes() {
 	// Remove 20% of entries (oldest first)
 	toRemove := dirMutexMaxSize / 5
 
-	// Find the oldest entries
+	// Find the oldest entries by selecting the toRemove-th smallest lastAccess as threshold
 	type entry struct {
 		path       string
 		lastAccess int
 	}
-	var entries []entry
+	entries := make([]entry, 0, len(wp.dirMutexes))
 	for path, mutexEntry := range wp.dirMutexes {
 		entries = append(entries, entry{path: path, lastAccess: mutexEntry.lastAccess})
 	}
 
-	// Sort by lastAccess (oldest first)
-	// Simple selection of oldest entries
-	if len(entries) > toRemove {
-		// Find minimum lastAccess threshold
-		minAccess := entries[0].lastAccess
-		for i := 1; i < toRemove && i < len(entries); i++ {
-			if entries[i].lastAccess < minAccess {
-				minAccess = entries[i].lastAccess
-			}
-		}
-
-		// Remove entries older than or equal to threshold
-		removed := 0
-		for path, mutexEntry := range wp.dirMutexes {
-			if mutexEntry.lastAccess <= minAccess && removed < toRemove {
-				delete(wp.dirMutexes, path)
-				removed++
-			}
-		}
-		wp.logger.Debug("Cleaned up %d old directory mutexes", removed)
+	if len(entries) <= toRemove {
+		return
 	}
+
+	// Partial sort: find the toRemove-th smallest lastAccess value
+	// Use simple selection to find threshold
+	// Copy lastAccess values and sort just those
+	accessValues := make([]int, len(entries))
+	for i, e := range entries {
+		accessValues[i] = e.lastAccess
+	}
+	// Find the toRemove-th smallest value using partial selection
+	// Simple approach: sort and pick threshold
+	for i := 0; i < toRemove; i++ {
+		minIdx := i
+		for j := i + 1; j < len(accessValues); j++ {
+			if accessValues[j] < accessValues[minIdx] {
+				minIdx = j
+			}
+		}
+		accessValues[i], accessValues[minIdx] = accessValues[minIdx], accessValues[i]
+	}
+	threshold := accessValues[toRemove-1]
+
+	// Remove entries with lastAccess <= threshold, up to toRemove count
+	removed := 0
+	for path, mutexEntry := range wp.dirMutexes {
+		if mutexEntry.lastAccess <= threshold && removed < toRemove {
+			delete(wp.dirMutexes, path)
+			removed++
+		}
+	}
+	wp.logger.Debug("Cleaned up %d old directory mutexes", removed)
 }
 
 // ensureDirExists creates a directory if it doesn't exist, with proper synchronization
@@ -259,13 +271,15 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 	case <-ctx.Done():
 		// Context cancelled, signal workers to stop
 		wp.logger.Info("Copy operation cancelled")
-		// Wait for workers to finish their current tasks gracefully
-		wp.workersWg.Wait()
 	}
 
+	// Stop scaling monitor first to prevent it from starting new workers
 	if wp.config.AdaptiveMode {
 		close(scalingDone)
 	}
+
+	// Now wait for all workers (including any late-started ones) to finish
+	wp.workersWg.Wait()
 
 	// Ensure task channel is closed
 	taskChanMutex.Lock()

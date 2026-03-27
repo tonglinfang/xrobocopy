@@ -204,13 +204,17 @@ func (nm *NetworkMonitor) GetMetrics() NetworkMetrics {
 	return nm.metrics
 }
 
+// isHealthyLocked returns whether the network is healthy (must be called with lock held)
+func (nm *NetworkMonitor) isHealthyLocked() bool {
+	return nm.metrics.ErrorRate < 0.05 && nm.metrics.RTT < time.Second
+}
+
 // IsHealthy returns whether the network is healthy
 func (nm *NetworkMonitor) IsHealthy() bool {
 	nm.mu.RLock()
 	defer nm.mu.RUnlock()
 
-	// Consider network healthy if error rate < 5% and RTT < 1s
-	return nm.metrics.ErrorRate < 0.05 && nm.metrics.RTT < time.Second
+	return nm.isHealthyLocked()
 }
 
 // GetStats returns statistics in map format
@@ -228,7 +232,7 @@ func (nm *NetworkMonitor) GetStats() map[string]interface{} {
 		"failed_operations":  nm.metrics.FailedOperations,
 		"suggested_workers":  nm.suggestedWorkers,
 		"suggested_chunk_mb": nm.suggestedChunkSize / (1024 * 1024),
-		"is_healthy":         nm.IsHealthy(),
+		"is_healthy":         nm.isHealthyLocked(),
 	}
 }
 
