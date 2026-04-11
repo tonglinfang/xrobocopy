@@ -159,8 +159,7 @@ func (as *AdaptiveScaler) evaluateAndScale() {
 		return
 	}
 
-	diskMetrics := as.diskMonitor.GetMetrics()
-	diskUtil := as.diskMonitor.GetUtilization()
+	diskMetrics, diskUtil := as.diskMonitor.GetMetricsAndUtilization()
 
 	// Calculate suggested workers based on multiple factors
 	newTarget := as.currentWorkers

@@ -179,6 +179,14 @@ func (dm *DiskIOMonitor) GetMetrics() DiskIOMetrics {
 	return dm.metrics
 }
 
+// GetMetricsAndUtilization returns both metrics and utilization in a single lock acquisition
+func (dm *DiskIOMonitor) GetMetricsAndUtilization() (DiskIOMetrics, float64) {
+	dm.mu.RLock()
+	defer dm.mu.RUnlock()
+
+	return dm.metrics, dm.getUtilizationLocked()
+}
+
 // IsHealthy returns whether disk I/O is healthy
 func (dm *DiskIOMonitor) IsHealthy() bool {
 	dm.mu.RLock()

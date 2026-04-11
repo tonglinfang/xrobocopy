@@ -373,11 +373,11 @@ func FormatTaskSummary(tasks []*FileTask) string {
 	}
 
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("Total files: %d\n", len(tasks)))
-	sb.WriteString(fmt.Sprintf("Total size: %s\n", FormatSize(totalSize)))
-	sb.WriteString(fmt.Sprintf("Total chunks: %d\n", totalChunks))
+	fmt.Fprintf(&sb, "Total files: %d\n", len(tasks))
+	fmt.Fprintf(&sb, "Total size: %s\n", FormatSize(totalSize))
+	fmt.Fprintf(&sb, "Total chunks: %d\n", totalChunks)
 	if resumeCount > 0 {
-		sb.WriteString(fmt.Sprintf("Resume files: %d\n", resumeCount))
+		fmt.Fprintf(&sb, "Resume files: %d\n", resumeCount)
 	}
 
 	return sb.String()

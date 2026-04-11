@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"hash/crc32"
 	"io"
 	"os"
 	"path/filepath"
@@ -136,10 +135,8 @@ func (wp *WorkerPool) getOrCreateDirMutex(dirPath string) *sync.Mutex {
 // cleanupOldDirMutexes removes least recently used directory mutexes
 // Must be called with dirMutexLock held
 func (wp *WorkerPool) cleanupOldDirMutexes() {
-	// Remove 20% of entries (oldest first)
 	toRemove := dirMutexMaxSize / 5
 
-	// Find the oldest entries by selecting the toRemove-th smallest lastAccess as threshold
 	type entry struct {
 		path       string
 		lastAccess int
@@ -153,35 +150,21 @@ func (wp *WorkerPool) cleanupOldDirMutexes() {
 		return
 	}
 
-	// Partial sort: find the toRemove-th smallest lastAccess value
-	// Use simple selection to find threshold
-	// Copy lastAccess values and sort just those
-	accessValues := make([]int, len(entries))
-	for i, e := range entries {
-		accessValues[i] = e.lastAccess
-	}
-	// Find the toRemove-th smallest value using partial selection
-	// Simple approach: sort and pick threshold
+	// Partial selection sort: move the toRemove oldest entries to the front
 	for i := 0; i < toRemove; i++ {
 		minIdx := i
-		for j := i + 1; j < len(accessValues); j++ {
-			if accessValues[j] < accessValues[minIdx] {
+		for j := i + 1; j < len(entries); j++ {
+			if entries[j].lastAccess < entries[minIdx].lastAccess {
 				minIdx = j
 			}
 		}
-		accessValues[i], accessValues[minIdx] = accessValues[minIdx], accessValues[i]
+		entries[i], entries[minIdx] = entries[minIdx], entries[i]
 	}
-	threshold := accessValues[toRemove-1]
 
-	// Remove entries with lastAccess <= threshold, up to toRemove count
-	removed := 0
-	for path, mutexEntry := range wp.dirMutexes {
-		if mutexEntry.lastAccess <= threshold && removed < toRemove {
-			delete(wp.dirMutexes, path)
-			removed++
-		}
+	for i := 0; i < toRemove; i++ {
+		delete(wp.dirMutexes, entries[i].path)
 	}
-	wp.logger.Debug("Cleaned up %d old directory mutexes", removed)
+	wp.logger.Debug("Cleaned up %d old directory mutexes", toRemove)
 }
 
 // ensureDirExists creates a directory if it doesn't exist, with proper synchronization
@@ -454,13 +437,7 @@ func (wp *WorkerPool) safeCloseStopChan(ch chan struct{}) {
 			wp.logger.Debug("Recovered from panic while closing stop channel: %v", r)
 		}
 	}()
-
-	select {
-	case <-ch:
-		// Already closed
-	default:
-		close(ch)
-	}
+	close(ch)
 }
 
 // worker processes file tasks
@@ -830,11 +807,6 @@ func calculateFileHash(file *os.File, reporter *Reporter) (string, error) {
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
-// calculateChunkCRC32 calculates CRC32 checksum of a chunk (faster than SHA256)
-func calculateChunkCRC32(data []byte) uint32 {
-	return crc32.ChecksumIEEE(data)
 }
 
 // copyMetadata copies file metadata (timestamps, permissions)

@@ -247,7 +247,6 @@ func (rs *ResumeStore) GetIncompleteChunks(relativePath string) ([]int, error) {
 func (rs *ResumeStore) NeedsResume(relativePath string, size int64, modTime time.Time, chunkSize int64) bool {
 	state, err := rs.GetFileState(relativePath)
 	if err != nil {
-		// No existing state, need full copy
 		return false
 	}
 
@@ -259,26 +258,25 @@ func (rs *ResumeStore) NeedsResume(relativePath string, size int64, modTime time
 		} else {
 			rs.logger.Debug("File changed, will reset resume state: %s", relativePath)
 		}
-		// Handle deletion error properly
 		if err := rs.DeleteFileState(relativePath); err != nil {
 			rs.logger.Error("Failed to delete resume state for %s: %v", relativePath, err)
-			// Continue anyway - will attempt full copy
 		}
 		return false
 	}
 
-	// Check if already completed
-	completed, err := rs.IsFileCompleted(relativePath)
-	if err != nil {
-		return false
+	// Check if already completed using the already-fetched state
+	allDone := true
+	for _, c := range state.CompletedChunks {
+		if !c {
+			allDone = false
+			break
+		}
 	}
-
-	if completed {
+	if allDone {
 		rs.logger.Debug("File already completed: %s", relativePath)
 		return false
 	}
 
-	// Need resume
 	return true
 }
 

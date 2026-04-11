@@ -81,6 +81,24 @@ const (
 	stageMetadata  = "metadata"
 )
 
+// exitStageLocked updates stage counters when a file leaves a stage.
+// success=true increments the completed counter; false (file failed) does not.
+// Must be called with mu held.
+func (r *Reporter) exitStageLocked(stage string, success bool) {
+	switch stage {
+	case stageVerifying:
+		r.verifyingCount--
+		if success {
+			r.verifiedCount++
+		}
+	case stageMetadata:
+		r.finalizingCount--
+		if success {
+			r.finalizedCount++
+		}
+	}
+}
+
 // NewReporter creates a new reporter
 func NewReporter(config *Config, logger *Logger) *Reporter {
 	return &Reporter{
@@ -146,18 +164,10 @@ func (r *Reporter) FileComplete(task *FileTask) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Before removing, update stage counters if file is in a finishing stage
 	if info, ok := r.activeFiles[task.RelativePath]; ok {
-		if info.Stage == stageVerifying {
-			r.verifyingCount--
-			r.verifiedCount++
-		} else if info.Stage == stageMetadata {
-			r.finalizingCount--
-			r.finalizedCount++
-		}
+		r.exitStageLocked(info.Stage, true)
 	}
 
-	// Remove from active files
 	delete(r.activeFiles, task.RelativePath)
 
 	r.completedFiles++
@@ -172,18 +182,10 @@ func (r *Reporter) FileFailed(task *FileTask, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	// Before removing, update stage counters if file is in a finishing stage
 	if info, ok := r.activeFiles[task.RelativePath]; ok {
-		if info.Stage == stageVerifying {
-			r.verifyingCount--
-			// Don't increment verifiedCount for failed files
-		} else if info.Stage == stageMetadata {
-			r.finalizingCount--
-			// Don't increment finalizedCount for failed files
-		}
+		r.exitStageLocked(info.Stage, false)
 	}
 
-	// Remove from active files
 	delete(r.activeFiles, task.RelativePath)
 
 	r.failedFiles++
@@ -241,24 +243,13 @@ func (r *Reporter) UpdateFileStage(task *FileTask, stage string) {
 	defer r.mu.Unlock()
 
 	if info, ok := r.activeFiles[task.RelativePath]; ok {
-		oldStage := info.Stage
+		r.exitStageLocked(info.Stage, true)
 
-		// Update stage-specific counters when transitioning between stages
-		// Decrement old stage counter
-		if oldStage == stageVerifying {
-			r.verifyingCount--
-			r.verifiedCount++
-		} else if oldStage == stageMetadata {
-			r.finalizingCount--
-			r.finalizedCount++
-		}
-
-		// Increment new stage counter
-		if stage == stageVerifying {
+		switch stage {
+		case stageVerifying:
 			r.verifyingCount++
-			// When entering verify stage, add file size to total bytes to verify
 			r.verifyTotalSize += task.Size
-		} else if stage == stageMetadata {
+		case stageMetadata:
 			r.finalizingCount++
 		}
 
