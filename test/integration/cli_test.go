@@ -31,6 +31,7 @@ func buildCLI(t *testing.T) string {
 
 	binary := filepath.Join(t.TempDir(), "xrobocopy")
 	build := exec.Command("go", "build", "-o", binary, "./cmd/xrobocopy")
+	build.Dir = filepath.Join("..", "..")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("failed to build CLI: %v\nOutput: %s", err, output)
 	}

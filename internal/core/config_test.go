@@ -18,9 +18,12 @@ func TestParseSize(t *testing.T) {
 		{"1MB", 1024 * 1024, false},
 		{"1GB", 1024 * 1024 * 1024, false},
 		{"8MB", 8 * 1024 * 1024, false},
-		{"500", 500, false},    // Default to bytes
-		{"", 0, true},          // Empty string
-		{"invalid", 0, true},   // Non-numeric string
+		{"500", 500, false},  // Default to bytes
+		{"", 0, true},        // Empty string
+		{"invalid", 0, true}, // Non-numeric string
+		{"65536garbage", 0, true},
+		{"1.5MB", 0, true},
+		{"9223372036854775807GB", 0, true},
 		{"-1MB", -1048576, false}, // Negative values are parsed (validation happens elsewhere)
 	}
 
@@ -161,7 +164,7 @@ func TestConfigValidate(t *testing.T) {
 			// Ideally, we create a temp dir for source.
 			tmpDir := t.TempDir()
 			cfg.Source = tmpDir
-			
+
 			tt.modify(cfg)
 			err := cfg.Validate()
 			if (err != nil) != tt.wantErr {
@@ -190,7 +193,7 @@ func TestResumeDBGeneration(t *testing.T) {
 	tmpDir := t.TempDir()
 	c.Source = tmpDir
 	c.Dest = filepath.Join(tmpDir, "dst")
-	
+
 	// Default is ".xrobocopy/state.db"
 	// Validate should change it to something containing "state-" and ".db"
 	err := c.Validate()

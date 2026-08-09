@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -299,9 +300,19 @@ func ParseSize(s string) (int64, error) {
 		}
 	}
 
-	var num int64
-	if _, err := fmt.Sscanf(numStr, "%d", &num); err != nil {
+	numStr = strings.TrimSpace(numStr)
+	num, err := strconv.ParseInt(numStr, 10, 64)
+	if err != nil {
 		return 0, fmt.Errorf("invalid size format: %s", s)
+	}
+
+	const (
+		maxInt64 = int64(1<<63 - 1)
+		minInt64 = -maxInt64 - 1
+	)
+	if (num > 0 && num > maxInt64/multiplier) ||
+		(num < 0 && num < minInt64/multiplier) {
+		return 0, fmt.Errorf("size is out of range: %s", s)
 	}
 
 	return num * multiplier, nil

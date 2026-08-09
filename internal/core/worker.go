@@ -19,10 +19,10 @@ const (
 	errorChannelBuffer = 100        // Buffer size for error channel
 
 	// Worker scaling configuration
-	workerBatchSize       = 10              // Number of workers to start per batch
-	workerBatchDelay      = 5 * time.Second // Delay between worker batches
-	scalingCheckInterval  = 10 * time.Second // Interval for adaptive scaling checks
-	smallWorkerThreshold  = 10              // Threshold for small worker count (no batching)
+	workerBatchSize      = 10               // Number of workers to start per batch
+	workerBatchDelay     = 5 * time.Second  // Delay between worker batches
+	scalingCheckInterval = 10 * time.Second // Interval for adaptive scaling checks
+	smallWorkerThreshold = 10               // Threshold for small worker count (no batching)
 
 	// Directory mutex cache configuration
 	dirMutexMaxSize = 1000 // Maximum number of directory mutexes to cache
@@ -59,10 +59,11 @@ type WorkerPool struct {
 	dirMutexAccessSeq int
 
 	// Dynamic worker management
-	workerCount     int
-	workerCountLock sync.RWMutex
-	workerStopChans []chan struct{}
-	workersWg       sync.WaitGroup
+	workerCount      int
+	workerCountLock  sync.RWMutex
+	workerStopChans  []chan struct{}
+	workersWg        sync.WaitGroup
+	maxUsefulWorkers int
 }
 
 // NewWorkerPool creates a new worker pool
@@ -190,6 +191,26 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 		wp.logger.Info("No files to copy")
 		return nil
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	workerCount := wp.config.Workers
+	if wp.config.AdaptiveMode && wp.scaler != nil {
+		if target := wp.scaler.GetTargetWorkers(); workerCount > target {
+			workerCount = target
+		}
+	}
+	if workerCount > len(tasks) {
+		workerCount = len(tasks)
+	}
+	wp.workerCountLock.Lock()
+	wp.workerCount = workerCount
+	wp.maxUsefulWorkers = len(tasks)
+	wp.workerCountLock.Unlock()
+	if wp.scaler != nil {
+		wp.scaler.SetCurrentWorkers(workerCount)
+	}
 
 	if wp.config.AdaptiveMode {
 		wp.logger.Info("Starting copy with adaptive mode (initial: %d workers)", wp.config.Workers)
@@ -198,6 +219,7 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 	}
 
 	wp.reporter.Start(tasks)
+	wp.reporter.SetWorkerCount(workerCount)
 
 	// Create task channel (buffered to avoid blocking)
 	taskChan := make(chan *FileTask, taskChannelBuffer)
@@ -233,7 +255,7 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 	}()
 
 	// Start initial workers with gradual warm-up to avoid connection burst
-	wp.startWorkersGradually(ctx, wp.config.Workers, taskChan, errChan)
+	wp.startWorkersGradually(ctx, workerCount, taskChan, errChan)
 
 	// If adaptive mode is enabled, start the scaling monitor
 	scalingDone := make(chan struct{})
@@ -248,12 +270,14 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 		close(done)
 	}()
 
+	var executionErr error
 	select {
 	case <-done:
 		// Workers completed normally
 	case <-ctx.Done():
 		// Context cancelled, signal workers to stop
 		wp.logger.Info("Copy operation cancelled")
+		executionErr = ctx.Err()
 	}
 
 	// Stop scaling monitor first to prevent it from starting new workers
@@ -296,6 +320,9 @@ func (wp *WorkerPool) Execute(ctx context.Context, tasks []*FileTask) error {
 		// For multiple errors, return the first error with total count
 		return fmt.Errorf("encountered %d errors during copy, first error: %w", len(errors), errors[0])
 	}
+	if executionErr != nil {
+		return executionErr
+	}
 
 	return nil
 }
@@ -319,6 +346,10 @@ func (wp *WorkerPool) startWorkersGradually(ctx context.Context, targetWorkers i
 	wp.logger.Info("Starting %d workers in batches of %d (warm-up mode)", targetWorkers, workerBatchSize)
 
 	for started := 0; started < targetWorkers; started += workerBatchSize {
+		if ctx.Err() != nil {
+			return
+		}
+
 		end := started + workerBatchSize
 		if end > targetWorkers {
 			end = targetWorkers
@@ -334,7 +365,18 @@ func (wp *WorkerPool) startWorkersGradually(ctx context.Context, targetWorkers i
 
 		// Wait before starting next batch (except for the last batch)
 		if end < targetWorkers {
-			time.Sleep(workerBatchDelay)
+			timer := time.NewTimer(workerBatchDelay)
+			select {
+			case <-timer.C:
+			case <-ctx.Done():
+				if !timer.Stop() {
+					select {
+					case <-timer.C:
+					default:
+					}
+				}
+				return
+			}
 		}
 	}
 
@@ -375,6 +417,9 @@ func (wp *WorkerPool) monitorAndScale(ctx context.Context, taskChan <-chan *File
 
 			wp.workerCountLock.Lock()
 			currentWorkers := wp.workerCount
+			if targetWorkers > wp.maxUsefulWorkers {
+				targetWorkers = wp.maxUsefulWorkers
+			}
 			wp.workerCountLock.Unlock()
 
 			if targetWorkers > currentWorkers {
