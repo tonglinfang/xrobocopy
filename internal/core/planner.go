@@ -154,8 +154,11 @@ func (p *Planner) Plan() ([]*FileTask, error) {
 func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileInfo) (*FileTask, error) {
 	destPath := filepath.Join(p.config.Dest, relativePath)
 
-	// Check if resume is needed before deciding to skip
-	isResume := p.resumeStore.NeedsResume(relativePath, info.Size(), info.ModTime(), p.config.ChunkSize)
+	// Dry-run planning has no resume store because it must remain read-only.
+	isResume := false
+	if p.resumeStore != nil {
+		isResume = p.resumeStore.NeedsResume(relativePath, info.Size(), info.ModTime(), p.config.ChunkSize)
+	}
 
 	// Check if file needs to be copied
 	if !isResume && p.shouldSkipFile(destPath, info) {
@@ -212,8 +215,10 @@ func (p *Planner) createFileTask(sourcePath, relativePath string, info os.FileIn
 			TotalChunks:     totalChunks,
 			ChunkSize:       p.config.ChunkSize,
 		}
-		if err := p.resumeStore.SetFileState(state); err != nil {
-			return nil, fmt.Errorf("failed to initialize resume state: %w", err)
+		if p.resumeStore != nil {
+			if err := p.resumeStore.SetFileState(state); err != nil {
+				return nil, fmt.Errorf("failed to initialize resume state: %w", err)
+			}
 		}
 	}
 
@@ -385,19 +390,17 @@ func FormatTaskSummary(tasks []*FileTask) string {
 
 // isValidRelativePath validates a relative path to prevent directory traversal attacks
 func isValidRelativePath(relativePath string) bool {
-	// Check for absolute path
-	if filepath.IsAbs(relativePath) {
+	if relativePath == "" || filepath.IsAbs(relativePath) {
 		return false
 	}
 
-	// Check for parent directory references
-	if strings.Contains(relativePath, "..") {
-		return false
-	}
-
-	// Clean the path and compare with original
-	// If they differ, the path contains suspicious elements
 	cleaned := filepath.Clean(relativePath)
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
+		return false
+	}
+
+	// Reject paths with redundant or ambiguous components while allowing valid
+	// names such as "report..txt".
 	if cleaned != relativePath && cleaned != "."+string(filepath.Separator)+relativePath {
 		return false
 	}

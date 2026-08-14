@@ -21,12 +21,18 @@ func RunCopy(ctx context.Context, config *Config) error {
 		logger.Info("Configuration - Exclude patterns: %v", config.Exclude)
 	}
 
-	// Initialize resume store
-	resumeStore, err := NewResumeStore(config.ResumeDB, logger)
-	if err != nil {
-		return fmt.Errorf("failed to initialize resume store: %w", err)
+	// Dry runs must not create or modify the resume database. Resume reset is an
+	// explicit state-changing operation, so it keeps precedence if both flags
+	// are supplied.
+	var resumeStore *ResumeStore
+	if !config.DryRun || config.ResumeReset {
+		var err error
+		resumeStore, err = NewResumeStore(config.ResumeDB, logger)
+		if err != nil {
+			return fmt.Errorf("failed to initialize resume store: %w", err)
+		}
+		defer resumeStore.Close()
 	}
-	defer resumeStore.Close()
 
 	// Reset resume state if requested
 	if config.ResumeReset {
@@ -40,24 +46,6 @@ func RunCopy(ctx context.Context, config *Config) error {
 
 	// Initialize reporter
 	reporter := NewReporter(config, logger)
-
-	// Initialize network monitor
-	netMonitor := NewNetworkMonitor(config, logger)
-	netMonitor.Start()
-	defer netMonitor.Stop()
-
-	// Initialize disk I/O monitor
-	diskMonitor := NewDiskIOMonitor(logger)
-	diskMonitor.Start()
-	defer diskMonitor.Stop()
-
-	// Initialize adaptive scaler if adaptive mode is enabled
-	var scaler *AdaptiveScaler
-	if config.AdaptiveMode {
-		scaler = NewAdaptiveScaler(config, netMonitor, diskMonitor, logger)
-		scaler.Start()
-		defer scaler.Stop()
-	}
 
 	// Initialize planner
 	planner := NewPlanner(config, resumeStore, logger)
@@ -109,6 +97,22 @@ func RunCopy(ctx context.Context, config *Config) error {
 	if config.DryRun {
 		reporter.PrintDryRun(tasks)
 		return nil
+	}
+
+	// Runtime monitors are only needed once an actual copy will be executed.
+	netMonitor := NewNetworkMonitor(config, logger)
+	netMonitor.Start()
+	defer netMonitor.Stop()
+
+	diskMonitor := NewDiskIOMonitor(logger)
+	diskMonitor.Start()
+	defer diskMonitor.Stop()
+
+	var scaler *AdaptiveScaler
+	if config.AdaptiveMode {
+		scaler = NewAdaptiveScaler(config, netMonitor, diskMonitor, logger)
+		scaler.Start()
+		defer scaler.Stop()
 	}
 
 	// Initialize worker pool

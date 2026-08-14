@@ -6,7 +6,9 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -21,8 +23,8 @@ var (
 	date    string
 
 	// Signature information (set by main package)
-	appAuthor   string
-	appLicense  string
+	appAuthor  string
+	appLicense string
 
 	// quietMode suppresses the application signature banner
 	quietMode bool
@@ -81,10 +83,30 @@ func Execute() error {
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 
+	rootCmd.SetArgs(normalizeRobocopyArgs(os.Args[1:]))
+
 	// Set custom version template
 	rootCmd.SetVersionTemplate("{{.Version}}\n")
 
 	return rootCmd.ExecuteContext(ctx)
+}
+
+func normalizeRobocopyArgs(args []string) []string {
+	normalized := make([]string, 0, len(args))
+	for _, arg := range args {
+		upper := strings.ToUpper(arg)
+		switch {
+		case upper == "/MT":
+			normalized = append(normalized, "--mt=8")
+		case strings.HasPrefix(upper, "/MT:"):
+			normalized = append(normalized, "--mt="+arg[len("/MT:"):])
+		case upper == "/L":
+			normalized = append(normalized, "--l")
+		default:
+			normalized = append(normalized, arg)
+		}
+	}
+	return normalized
 }
 
 func init() {
@@ -164,12 +186,7 @@ func parseConfig(cmd *cobra.Command, args []string) (*core.Config, error) {
 	}
 
 	// Performance parameters
-	workers, _ := cmd.Flags().GetInt("workers")
-	// Check MT flag for Robocopy compatibility
-	if mt, _ := cmd.Flags().GetInt("mt"); mt > 0 {
-		workers = mt
-	}
-	config.Workers = workers
+	applyWorkerConfig(cmd, config)
 
 	chunkSizeStr, _ := cmd.Flags().GetString("chunk-size")
 	chunkSize, err := core.ParseSize(chunkSizeStr)
@@ -177,8 +194,6 @@ func parseConfig(cmd *cobra.Command, args []string) (*core.Config, error) {
 		return nil, fmt.Errorf("invalid chunk size: %w", err)
 	}
 	config.ChunkSize = chunkSize
-
-	config.AdaptiveMode, _ = cmd.Flags().GetBool("adaptive")
 
 	// Resume parameters
 	config.ResumeDB, _ = cmd.Flags().GetString("resume-db")
@@ -220,4 +235,22 @@ func parseConfig(cmd *cobra.Command, args []string) (*core.Config, error) {
 	config.Progress = core.ProgressMode(progress)
 
 	return config, nil
+}
+
+func applyWorkerConfig(cmd *cobra.Command, config *core.Config) {
+	workers, _ := cmd.Flags().GetInt("workers")
+	mt, _ := cmd.Flags().GetInt("mt")
+	adaptive, _ := cmd.Flags().GetBool("adaptive")
+
+	if mt > 0 {
+		config.Workers = mt
+		config.AdaptiveMode = false
+		return
+	}
+
+	config.Workers = workers
+	config.AdaptiveMode = adaptive
+	if workers > 0 && !cmd.Flags().Changed("adaptive") {
+		config.AdaptiveMode = false
+	}
 }
